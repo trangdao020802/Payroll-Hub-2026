@@ -839,12 +839,12 @@ export function buildPivotFromAppData(
     const comparison = comparisonFor(month);
     comparison.grossPay += pooledAmount;
     recordEmployee(month, employeeId, -pooledAmount);
-    if (coverage && (coverage.hasUnknown || !employeeId || coverage.ids.has(employeeId))) {
-      addGrossPay({ ...entry, amounts: hasOtherCharges ? otherCharges : {}, total: total - pooledAmount });
-    } else {
+    if (!coverage || (!coverage.hasUnknown && employeeId && !coverage.ids.has(employeeId))) {
       comparison.pendingGrossPay += pooledAmount;
-      addGrossPay(entry);
     }
+    // The consolidated MKT charge is only a comparison source. Retain the
+    // row's other charges and add MKT amounts from Roster below.
+    addGrossPay({ ...entry, amounts: hasOtherCharges ? otherCharges : {}, total: total - pooledAmount });
   });
 
   for (const [month, allocations] of Object.entries(allocationsByMonth)) {

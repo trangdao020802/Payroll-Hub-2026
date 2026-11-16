@@ -337,7 +337,8 @@ test("Pivot Master replaces a month's Roster by source, including renamed upload
   harness.setData({ ...harness.data(), Ae_Global_Inputs: inputs });
   await processMasterAEData(harness.context);
   assert.equal(pivot()["08.2026"], undefined, "a valid empty Roster clears the previously imported MKT amount");
-  assert.equal(getPivotRowTotal(pivot("MKT LOCAL NORTH")["08.2026"]), 80000);
+  assert.equal(pivot("MKT LOCAL NORTH"), undefined);
+  assert.equal(harness.data().Sheet1_AE.data.find(row => row.L07 === "MKT LOCAL NORTH")?.["TOTAL PAYMENT"], 80000);
   assert.deepEqual(harness.data().Master_Roster, [july]);
   harness.setData(harness.data());
   await processMasterAEData(harness.context);

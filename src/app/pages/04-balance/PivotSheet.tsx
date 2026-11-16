@@ -80,7 +80,7 @@ function parseMoneyToNumber(val: any): number {
 
 function formatNumber(val: any): string {
   const n = parseMoneyToNumber(val);
-  const rounded = Math.round(n);
+  const rounded = Math.round(n) || 0;
   return rounded.toLocaleString('vi-VN', {
     minimumFractionDigits: 0,
     maximumFractionDigits: 0,

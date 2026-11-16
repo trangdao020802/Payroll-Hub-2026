@@ -133,7 +133,7 @@ test("Pivot allocates MKT by employee even when a region differs and keeps unrel
   assert.equal(pivot.groupedData.AHP["Hai Phong"][month].LDEM01, 60000);
   assert.equal(getPivotRowTotal(pivot.groupedData.AHN["MKT HN"][month]), 10000);
   assert.equal(pivot.groupedData.AHN["MKT HN"][month].OTHER, undefined);
-  assert.equal(getPivotRowTotal(pivot.groupedData.APT["MKT LOCAL NORTH_PT"][month]), 30000);
+  assert.equal(pivot.groupedData.APT, undefined);
   assert.deepEqual(pivot.mktReconciliation[month], {
     grossPay: 130000, roster: 140000, pendingGrossPay: 30000, mismatchedEmployees: 2,
   });
