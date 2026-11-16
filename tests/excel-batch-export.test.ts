@@ -266,7 +266,8 @@ test("Master batch export covers all four pages and every permanent child table"
   const pivotRows = masterTables.find(node => node.sheetName === "Pivot Master")?.table?.rows || [];
   assert.equal(pivotRows[0]?.Month, "02.2026");
   assert.equal(pivotRows[0]?.LXO, 900);
-  assert.equal(pivotRows[0]?.["CHÊNH LỆCH GROSS PAY"], 100);
+  assert.equal(pivotRows[0]?.["CHÊNH LỆCH GROSS PAY"], undefined);
+  assert.equal(pivotRows[0]?.["Grand Total"], 1000);
   assert.equal(pivotRows.at(-1)?.["Grand Total"], 1000);
 });
 

@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildPivotFromAppData, normalizePivotL07 } from "../src/app/lib/utils/pivot-utils";
+import { buildPivotFromAppData, getPivotRowTotal, normalizePivotL07, type PivotGroupedData } from "../src/app/lib/utils/pivot-utils";
 import { processExcelData } from "../src/app/workers/pivot.worker";
 import * as XLSX from "xlsx";
 import { normalizeGrossPaySpecialCenters, resolveMasterSpecialCenter } from "../src/app/lib/utils/master-special-centers";
+
+const centerTotals = (data: PivotGroupedData) => Object.fromEntries(
+  Object.entries(data).map(([bu, centers]) => [bu, Object.fromEntries(
+    Object.entries(centers).map(([l07, periods]) => [l07, getPivotRowTotal(periods["08.2026"])]),
+  )]),
+);
 
 test("Pivot keeps Cambridge, Contest and Job Fair as separate L07 values", () => {
   for (const center of ["CAMBRIDGE", "CONTEST", "JOB FAIR"]) {
@@ -15,9 +21,9 @@ test("Pivot keeps Cambridge, Contest and Job Fair as separate L07 values", () =>
     { L07: "JOB FAIR", Business: "AHN", "CHARGE TO LXO": 300000 },
     { L07: "CAMBRIDGE HP", Business: "AHN", "CHARGE TO LXO": 400000 },
   ], [], [], "08.2026");
-  assert.deepEqual(result.groupedData, {
-    AHN: { CAMBRIDGE: { "08.2026": { LXO: 100000 } }, CONTEST: { "08.2026": { LXO: 200000 } }, "JOB FAIR": { "08.2026": { LXO: 300000 } } },
-    AHP: { CAMBRIDGE: { "08.2026": { LXO: 400000 } } },
+  assert.deepEqual(centerTotals(result.groupedData), {
+    AHN: { CAMBRIDGE: 100000, CONTEST: 200000, "JOB FAIR": 300000 },
+    AHP: { CAMBRIDGE: 400000 },
   });
 });
 
@@ -28,10 +34,11 @@ test("Pivot recovers each legacy ZHN row using its original center, including Ca
     { L07: "ZHN0000.GY/CAMBRIDGE", Center: "Cambridge_HP", Business: "AHN", "Extra Summer Instructors": 30000 },
     { L07: "Job_Fair", Business: "AHN", "TOTAL PAYMENT": 20000, Type: "LXO" },
   ], [], [], "08.2026");
-  assert.deepEqual(result.groupedData, {
-    AHN: { CAMBRIDGE: { "08.2026": { LXO: 100000 } }, CONTEST: { "08.2026": { LXO: 100000 } }, "JOB FAIR": { "08.2026": { LXO: 20000 } } },
-    AHP: { CAMBRIDGE: { "08.2026": { "EXTRA SUMMER INSTRUCTORS": 30000 } } },
+  assert.deepEqual(centerTotals(result.groupedData), {
+    AHN: { CAMBRIDGE: 100000, CONTEST: 100000, "JOB FAIR": 20000 },
+    AHP: { CAMBRIDGE: 30000 },
   });
+  assert.equal(result.groupedData.AHP.CAMBRIDGE["08.2026"]["EXTRA SUMMER INSTRUCTORS"], 30000);
 });
 
 test("Pivot file worker assigns named L07 rows and moves Cambridge HP to AHP", () => {

@@ -1652,7 +1652,6 @@ export async function processMasterAEData(
       let cachedPivotTypeColumns: string[] = [];
       let cachedSourceKeys: Record<string, string> | undefined;
       let pendingResetMonths: string[] = [];
-      let legacyPivotData: PivotGroupedData = {};
       let hasProcessedGrossPay = grossRowsForPivot.length > 0 || !!appData.TableOriginals?.Sheet1_AE || grossSources.length > 0;
       try {
         const rawPivotCache = localStorage.getItem(
@@ -1670,15 +1669,13 @@ export async function processMasterAEData(
             cachedSourceKeys = parsedPivotCache.sourceKeys;
             hasProcessedGrossPay ||= parsedPivotCache.hasProcessedGrossPay === true;
             pendingResetMonths = Array.isArray(parsedPivotCache.resetMonths) ? parsedPivotCache.resetMonths : [];
-          } else if (parsedPivotCache.cacheVersion < PIVOT_CACHE_VERSION) {
-            legacyPivotData = parsedPivotCache.groupedData || {};
           }
         }
       } catch {
         // Nếu cache tổng bị lỗi, cache TYPE riêng vẫn tiếp tục được sử dụng.
       }
 
-      let mktTypeCache = readPivotMktTypeCache(legacyPivotData);
+      let mktTypeCache = readPivotMktTypeCache();
       const monthsToUpdate = [...rosterSourceByMonth.values()]
         .filter(source => source.replacementRequested || !mktTypeCache.manualMonths?.includes(source.month))
         .map(source => source.month);

@@ -38,6 +38,7 @@ import {
   buildPivotFromAppData,
   formatPivotTypeHeader,
   getPivotDataMonths,
+  getPivotRowTotal,
   getPivotSourceLabels,
   getPivotSourceKeys,
   isMasterPivotRosterRow,
@@ -380,6 +381,16 @@ function parseMonthFromFileName(fileName: string, globalMonth?: string): string 
 // MAIN PIVOT SHEET REACT COMPONENT
 // ==========================================
 
+const PIVOT_COLUMN_WIDTHS: Record<string, number> = {
+  no: 52,
+  business: 78,
+  charge: 154,
+  month: 88,
+  grandTotal: 126,
+};
+const PIVOT_TYPE_WIDTH = 98;
+const minimumColumnWidth = (key: string) => key === "grandTotal" ? 112 : 45;
+
 export function PivotSheet() {
   const { appData, updateAppData, isLoading: isAppDataLoading } = useAppData();
   const [isProcessing, setIsProcessing] = useState(false);
@@ -435,22 +446,21 @@ export function PivotSheet() {
     } catch {
       // ignore
     }
-    return {
-      no: 50,
-      month: 90,
-      business: 90,
-      charge: 220,
-      grandTotal: 140,
-    };
+    return {};
   });
+  const getColumnWidth = useCallback((key: string) => {
+    const saved = columnWidths?.[key];
+    const width = Number.isFinite(saved) && saved > 0 ? saved : PIVOT_COLUMN_WIDTHS[key] || PIVOT_TYPE_WIDTH;
+    return Math.max(minimumColumnWidth(key), width);
+  }, [columnWidths]);
 
   const resizingColRef = useRef<{ colKey: string; startX: number; startWidth: number } | null>(null);
 
-  const handleResizeStart = (e: React.MouseEvent, colKey: string, defaultW = 120) => {
+  const handleResizeStart = (e: React.MouseEvent, colKey: string) => {
     e.preventDefault();
     e.stopPropagation();
     const startX = e.clientX;
-    const startWidth = columnWidths[colKey] || defaultW;
+    const startWidth = getColumnWidth(colKey);
     resizingColRef.current = { colKey, startX, startWidth };
     let latestWidth = startWidth;
     let resizeFrame: number | null = null;
@@ -458,8 +468,9 @@ export function PivotSheet() {
     const handleMouseMove = (moveEvent: MouseEvent) => {
       if (!resizingColRef.current) return;
       const targetColKey = resizingColRef.current.colKey;
-      const deltaX = moveEvent.clientX - resizingColRef.current.startX;
-      latestWidth = Math.max(45, resizingColRef.current.startWidth + deltaX);
+      const direction = targetColKey === "grandTotal" ? -1 : 1;
+      const deltaX = (moveEvent.clientX - resizingColRef.current.startX) * direction;
+      latestWidth = Math.max(minimumColumnWidth(targetColKey), resizingColRef.current.startWidth + deltaX);
       if (resizeFrame !== null) return;
       resizeFrame = window.requestAnimationFrame(() => {
         resizeFrame = null;
@@ -951,7 +962,6 @@ export function PivotSheet() {
     const roster = (appData.Master_Roster || []).filter(isMasterPivotRosterRow);
     let grossRows = grossPay.filter(grossPayRowVisible);
     let cachedGroupedData: PivotGroupedData = {};
-    let legacyGroupedData: PivotGroupedData = {};
     let cachedTypeColumns: string[] = [];
     let cachedSourceKeys: Record<string, string> | undefined;
     let resetMonths: string[] = [];
@@ -964,8 +974,6 @@ export function PivotSheet() {
         cachedSourceKeys = cache.sourceKeys;
         resetMonths = Array.isArray(cache.resetMonths) ? cache.resetMonths : [];
         hasProcessedGrossPay ||= cache.hasProcessedGrossPay === true;
-      } else if (cache?.cacheVersion < PIVOT_CACHE_VERSION) {
-        legacyGroupedData = cache.groupedData || {};
       }
     } catch {
       // A malformed cache is rebuilt from Master.
@@ -973,7 +981,7 @@ export function PivotSheet() {
 
     setIsProcessing(true);
     try {
-      let mktCache = readPivotMktTypeCache(legacyGroupedData);
+      let mktCache = readPivotMktTypeCache();
       let logs = uploadLogs;
       const canReplaceRoster = (month: string) =>
         restoreOriginal || resetMonths.includes(month) || !mktCache.manualMonths?.includes(month);
@@ -1200,30 +1208,21 @@ export function PivotSheet() {
       const l07s = Object.keys(safeGroupedData[bu] || {}).sort();
 
       l07s.forEach(l07 => {
-        const uL07 = l07.toUpperCase().trim();
-        if (
-          uL07.includes("MKT LOCAL NORTH") ||
-          uL07.startsWith("MKT LOCAL") ||
-          uL07.includes("MKT_LOCAL") ||
-          uL07 === "MKT"
-        ) {
-          return;
-        }
         const months = Object.keys(safeGroupedData[bu][l07] || {}).sort();
         months.forEach(month => {
           if (selectedMonthFilter !== "ALL" && normalizePivotMonth(month) !== selectedMonthFilter) return;
           
-          let rowTotal = 0;
+          const bucket = safeGroupedData[bu][l07][month];
+          const rowTotal = getPivotRowTotal(bucket);
           const rowVals = visibleTypes.map(({ type }, vIdx) => {
-            const val = safeGroupedData[bu][l07][month][type] || 0;
+            const val = bucket[type] || 0;
             buTotals[vIdx] += val;
             excelGrandTotals[vIdx] += val;
-            rowTotal += val;
             return val;
           });
           buGrandTotal += rowTotal;
           superGrandTotal += rowTotal;
-          const sourceLabels = getPivotSourceLabels(safeGroupedData[bu][l07][month]);
+          const sourceLabels = getPivotSourceLabels(bucket);
           const displayL07 = sourceLabels.length > 0
             ? `${l07} — ${sourceLabels.join(" / ")}`
             : l07;
@@ -1283,10 +1282,9 @@ export function PivotSheet() {
   const canDeleteSelectedMonth = !isAppDataLoading && !isProcessing &&
     Boolean(parsePayrollMonth(selectedMonthFilter)) && getPivotDataMonths(safeGroupedData).includes(selectedMonthFilter);
 
-  const { allFlatRows, totalCenters, totalSalarySum, grandTotals, superGrandTotal } = useMemo(() => {
-    let totalCenters = 0;
-    let totalSalarySum = 0;
+  const { allFlatRows, totalCenters, hasTypeAmounts, grandTotals, superGrandTotal } = useMemo(() => {
     const grandTotals = new Array(safeTypeColumns.length).fill(0);
+    const hasTypeAmounts = new Array<boolean>(safeTypeColumns.length).fill(false);
     let superGrandTotal = 0;
 
     const allFlatRows: Array<{
@@ -1310,34 +1308,24 @@ export function PivotSheet() {
     currentSortedBUs.forEach(bu => {
       const l07s = Object.keys(safeGroupedData[bu] || {}).sort();
       l07s.forEach(l07 => {
-        const uL07 = l07.toUpperCase().trim();
-        if (
-          uL07.includes("MKT LOCAL NORTH") ||
-          uL07.startsWith("MKT LOCAL") ||
-          uL07.includes("MKT_LOCAL") ||
-          uL07 === "MKT"
-        ) {
-          return;
-        }
         const months = Object.keys(safeGroupedData[bu][l07] || {}).sort();
         months.forEach(month => {
           if (selectedMonthFilter !== "ALL" && normalizePivotMonth(month) !== selectedMonthFilter) return;
 
-          let rowTotal = 0;
+          const bucket = safeGroupedData[bu][l07][month];
+          const rowTotal = getPivotRowTotal(bucket);
           const values = safeTypeColumns.map((type, idx) => {
-            const val = safeGroupedData[bu][l07][month][type] || 0;
+            const val = bucket[type] || 0;
             grandTotals[idx] += val;
-            rowTotal += val;
+            if (val) hasTypeAmounts[idx] = true;
             return val;
           });
 
-          if (rowTotal === 0 && bu === "OTHER" && (l07 === "UNKNOWN" || !l07)) {
+          if (rowTotal === 0 && !values.some(Boolean) && bu === "OTHER" && (l07 === "UNKNOWN" || !l07)) {
             return;
           }
 
-          totalCenters++;
           superGrandTotal += rowTotal;
-          totalSalarySum += rowTotal;
 
           allFlatRows.push({
             globalRowId: rIdx++,
@@ -1346,20 +1334,20 @@ export function PivotSheet() {
             l07,
             values,
             rowTotal,
-            sourceLabels: getPivotSourceLabels(safeGroupedData[bu][l07][month]),
+            sourceLabels: getPivotSourceLabels(bucket),
           });
         });
       });
     });
-    return { allFlatRows, totalCenters, totalSalarySum, grandTotals, superGrandTotal };
+    return { allFlatRows, totalCenters: allFlatRows.length, hasTypeAmounts, grandTotals, superGrandTotal };
   }, [safeGroupedData, safeTypeColumns, selectedMonthFilter, buFilterMode]);
 
   const isTypeColHidden = useCallback((type: string, idx: number) => {
     if (hiddenColumns[`type_${type}`] !== undefined) {
       return hiddenColumns[`type_${type}`];
     }
-    return (grandTotals[idx] || 0) === 0;
-  }, [grandTotals, hiddenColumns]);
+    return !hasTypeAmounts[idx];
+  }, [hasTypeAmounts, hiddenColumns]);
 
   const sortedFlatRows = useMemo(() => {
     if (!sortField) return allFlatRows;
@@ -1475,19 +1463,12 @@ export function PivotSheet() {
   }, [safeTypeColumns, sortedFlatRows, isTypeColHidden]);
 
   const visibleTableWidth = useMemo(() => {
-    let total = 0;
-    if (!hiddenColumns.no) total += columnWidths.no || 50;
-    if (!hiddenColumns.business) total += columnWidths.business || 90;
-    if (!hiddenColumns.charge) total += columnWidths.charge || 220;
-    if (!hiddenColumns.month) total += columnWidths.month || 90;
-    safeTypeColumns.forEach((type, idx) => {
-      if (!isTypeColHidden(type, idx)) {
-        total += columnWidths[`type_${type}`] || 120;
-      }
+    const keys = Object.keys(PIVOT_COLUMN_WIDTHS).filter(key => !hiddenColumns[key]);
+    safeTypeColumns.forEach((type, index) => {
+      if (!isTypeColHidden(type, index)) keys.push(`type_${type}`);
     });
-    if (!hiddenColumns.grandTotal) total += columnWidths.grandTotal || 140;
-    return Math.max(total, 640);
-  }, [columnWidths, hiddenColumns, safeTypeColumns, isTypeColHidden]);
+    return keys.reduce((width, key) => width + getColumnWidth(key), 0);
+  }, [getColumnWidth, hiddenColumns, safeTypeColumns, isTypeColHidden]);
 
   const totalRowsCount = sortedFlatRows.length;
   const totalPages =
@@ -1553,7 +1534,6 @@ export function PivotSheet() {
           >
           {!hiddenColumns.no && (
             <td 
-              style={{ width: columnWidths["no"] || 50, minWidth: columnWidths["no"] || 50, maxWidth: columnWidths["no"] || 50 }}
               className="group/no relative align-middle border-r border-b border-[var(--grid-line-color,rgba(0,0,0,0.035))] px-2 py-2 text-center text-xs tabular-nums text-muted-foreground"
             >
               <span>{item.globalRowId}</span>
@@ -1568,7 +1548,6 @@ export function PivotSheet() {
           )}
           {!hiddenColumns.business && (
             <td 
-              style={{ width: columnWidths["business"] || 90, minWidth: columnWidths["business"] || 90, maxWidth: columnWidths["business"] || 90 }}
               onDoubleClick={() => handleStartEdit(item.bu, item.l07, item.month, "bu", item.bu)}
               className="cursor-pointer align-middle whitespace-normal break-words border-r border-b border-[var(--grid-line-color,rgba(0,0,0,0.035))] px-2.5 py-2 text-center text-xs font-semibold text-card-foreground transition-colors"
               title="Nhấp đúp để sửa Business"
@@ -1592,7 +1571,6 @@ export function PivotSheet() {
           )}
           {!hiddenColumns.charge && (
             <td 
-              style={{ width: columnWidths["charge"] || 220, minWidth: columnWidths["charge"] || 220, maxWidth: columnWidths["charge"] || 220 }}
               onDoubleClick={() => handleStartEdit(item.bu, item.l07, item.month, "l07", item.l07)}
               className="cursor-pointer align-middle whitespace-normal break-words border-r border-b border-[var(--grid-line-color,rgba(0,0,0,0.035))] px-2.5 py-2 text-left text-xs font-medium text-card-foreground transition-colors"
               title={item.sourceLabels.length > 0
@@ -1625,7 +1603,6 @@ export function PivotSheet() {
           )}
           {!hiddenColumns.month && (
             <td 
-              style={{ width: columnWidths["month"] || 90, minWidth: columnWidths["month"] || 90, maxWidth: columnWidths["month"] || 90 }}
               onDoubleClick={() => handleStartEdit(item.bu, item.l07, item.month, "month", item.month)}
               className="cursor-pointer align-middle whitespace-normal break-words border-r border-b border-[var(--grid-line-color,rgba(0,0,0,0.035))] px-2.5 py-2 text-center text-xs tabular-nums text-card-foreground transition-colors"
               title="Nhấp đúp để sửa Tháng"
@@ -1651,12 +1628,10 @@ export function PivotSheet() {
             if (isTypeColHidden(type, tIdx)) return null;
             const val = item.values[tIdx];
             const colKey = `type_${type}`;
-            const w = columnWidths[colKey] || 120;
 
             return (
               <td 
                 key={colKey}
-                style={{ width: w, minWidth: w, maxWidth: w }}
                 onDoubleClick={() => handleStartEdit(item.bu, item.l07, item.month, type, val)}
                 className={`cursor-pointer align-middle whitespace-normal break-words border-r border-b border-[var(--grid-line-color,rgba(0,0,0,0.035))] px-2.5 py-2 text-right text-xs font-normal tabular-nums transition-colors ${val > 0 ? "text-card-foreground" : "text-muted-foreground"}`}
                 title={`Nhấp đúp để sửa ${type}`}
@@ -1681,8 +1656,7 @@ export function PivotSheet() {
           })}
           {!hiddenColumns.grandTotal && (
             <td 
-              style={{ width: columnWidths["grandTotal"] || 140, minWidth: columnWidths["grandTotal"] || 140, maxWidth: columnWidths["grandTotal"] || 140 }}
-              className="align-middle whitespace-normal break-words border-b border-border px-3 py-2 text-right text-xs font-semibold tabular-nums text-primary"
+              className="pivot-master-total-cell align-middle border-b border-border px-3 py-2 text-right text-xs font-semibold tabular-nums text-primary"
             >
               {item.rowTotal ? formatNumber(item.rowTotal) : "0"}
             </td>
@@ -1702,11 +1676,9 @@ export function PivotSheet() {
                 const type = safeTypeColumns[index];
                 if (isTypeColHidden(type, index)) return null;
                 const colKey = `type_${type}`;
-                const width = columnWidths[colKey] || 120;
                 return (
                   <td
                     key={`${item.bu}-${type}`}
-                    style={{ width, minWidth: width, maxWidth: width }}
                     className="border-r border-[var(--grid-line-color,rgba(0,0,0,0.035))] px-2.5 py-2 text-right text-xs font-bold tabular-nums text-primary"
                   >
                     {value ? formatNumber(value) : "0"}
@@ -1715,12 +1687,7 @@ export function PivotSheet() {
               })}
               {!hiddenColumns.grandTotal && (
                 <td
-                  style={{
-                    width: columnWidths["grandTotal"] || 140,
-                    minWidth: columnWidths["grandTotal"] || 140,
-                    maxWidth: columnWidths["grandTotal"] || 140,
-                  }}
-                  className="px-3 py-2 text-right text-xs font-bold tabular-nums text-primary"
+                  className="pivot-master-total-cell px-3 py-2 text-right text-xs font-bold tabular-nums text-primary"
                 >
                   {buSubtotal.rowTotal ? formatNumber(buSubtotal.rowTotal) : "0"}
                 </td>
@@ -1779,7 +1746,7 @@ export function PivotSheet() {
 
   return (
     <div 
-      className="pivot-master-frame unified-table-frame table-container relative flex h-full w-full flex-col gap-0 overflow-hidden border border-border bg-card p-0 text-card-foreground shadow-xs"
+      className="pivot-master-frame unified-table-frame table-container relative flex h-full w-full min-w-0 max-w-full flex-col gap-0 overflow-hidden border border-border bg-card p-0 text-card-foreground shadow-xs"
       style={{
         borderRadius: "var(--table-radius, 12px)",
         borderWidth: "1px",
@@ -2133,27 +2100,27 @@ export function PivotSheet() {
       <div 
         className="table-body-region flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--table-data-bg,var(--card,#fff))]"
       >
-        <div className="relative flex-1 overflow-auto custom-scrollbar">
+        <div className="pivot-master-scroll relative min-h-0 min-w-0 w-full flex-1 overflow-auto custom-scrollbar" role="region" aria-label="Chi tiết Pivot Master" tabIndex={0}>
           <table
             className="pivot-master-table border-separate border-spacing-0 select-none table-fixed bg-[var(--table-data-bg,var(--card,#fff))] text-left text-xs"
             style={{
               fontFamily: "var(--font-table, var(--font-main))",
               fontSize: "13px",
-              width: `${visibleTableWidth}px`,
-              minWidth: `${visibleTableWidth}px`,
+              width: "100%",
+              minWidth: visibleTableWidth,
             }}
           >
             <colgroup>
-              {!hiddenColumns.no && <col style={{ width: `${columnWidths.no || 60}px` }} />}
-              {!hiddenColumns.business && <col style={{ width: `${columnWidths.business || 90}px` }} />}
-              {!hiddenColumns.charge && <col style={{ width: `${columnWidths.charge || 220}px` }} />}
-              {!hiddenColumns.month && <col style={{ width: `${columnWidths.month || 90}px` }} />}
+              {!hiddenColumns.no && <col style={{ width: getColumnWidth("no") }} />}
+              {!hiddenColumns.business && <col style={{ width: getColumnWidth("business") }} />}
+              {!hiddenColumns.charge && <col style={{ width: getColumnWidth("charge") }} />}
+              {!hiddenColumns.month && <col style={{ width: getColumnWidth("month") }} />}
               {safeTypeColumns.map((type, idx) =>
                 isTypeColHidden(type, idx) ? null : (
-                  <col key={type} style={{ width: `${columnWidths[`type_${type}`] || 120}px` }} />
+                  <col key={type} style={{ width: getColumnWidth(`type_${type}`) }} />
                 ),
               )}
-              {!hiddenColumns.grandTotal && <col style={{ width: `${columnWidths.grandTotal || 140}px` }} />}
+              {!hiddenColumns.grandTotal && <col style={{ width: getColumnWidth("grandTotal") }} />}
             </colgroup>
             <thead className="sticky top-0 z-20 border-b border-border bg-[var(--table-column-header-bg,#F4ECD8)] font-bold text-[var(--table-column-header-text-color,var(--table-column-header-text,#1e293b))] shadow-2xs">
               <tr>
@@ -2161,7 +2128,7 @@ export function PivotSheet() {
                   <th 
                     onClick={() => toggleSort("no")}
                     className="group relative cursor-pointer align-middle border-r border-[var(--grid-line-color,rgba(0,0,0,0.035))] bg-[var(--table-column-header-bg,#F4ECD8)] px-2 py-2.5 text-center text-[10px] font-semibold tracking-wider text-[var(--table-column-header-text-color,var(--table-column-header-text,#1e293b))] transition-colors hover:bg-white/10"
-                    style={{ width: columnWidths["no"] || 60, minWidth: columnWidths["no"] || 60, maxWidth: columnWidths["no"] || 60, textTransform: "none" }}
+                    style={{ textTransform: "none" }}
                     title="Nhấp để sắp xếp (Tăng dần → Giảm dần → Hủy sắp xếp)"
                   >
                     <div className="inline-flex items-center justify-center gap-1">
@@ -2182,7 +2149,7 @@ export function PivotSheet() {
                       </button>
                     </div>
                     <div
-                      onMouseDown={(e) => handleResizeStart(e, "no", 60)}
+                      onMouseDown={(e) => handleResizeStart(e, "no")}
                       className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-amber-400 opacity-0 hover:opacity-100 transition-opacity"
                     />
                   </th>
@@ -2190,7 +2157,6 @@ export function PivotSheet() {
 
                 {!hiddenColumns.business && (
                   <th 
-                    style={{ width: columnWidths["business"] || 90, minWidth: columnWidths["business"] || 90, maxWidth: columnWidths["business"] || 90 }}
                     onClick={() => toggleSort("bu")}
                     className="relative cursor-pointer border-r border-[var(--grid-line-color,rgba(0,0,0,0.035))] bg-[var(--table-column-header-bg,#F4ECD8)] px-2.5 py-2.5 text-center text-[10px] font-bold uppercase tracking-wider text-[var(--table-column-header-text-color,var(--table-column-header-text,#1e293b))] transition-colors hover:bg-white/10"
                     title="Nhấp để sắp xếp (Tăng dần → Giảm dần → Hủy sắp xếp)"
@@ -2200,7 +2166,7 @@ export function PivotSheet() {
                       {renderSortIndicator("bu")}
                     </div>
                     <div
-                      onMouseDown={(e) => handleResizeStart(e, "business", 90)}
+                      onMouseDown={(e) => handleResizeStart(e, "business")}
                       className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-amber-400 opacity-0 hover:opacity-100 transition-opacity"
                     />
                   </th>
@@ -2208,7 +2174,6 @@ export function PivotSheet() {
 
                 {!hiddenColumns.charge && (
                   <th 
-                    style={{ width: columnWidths["charge"] || 220, minWidth: columnWidths["charge"] || 220, maxWidth: columnWidths["charge"] || 220 }}
                     onClick={() => toggleSort("l07")}
                     className="relative cursor-pointer border-r border-[var(--grid-line-color,rgba(0,0,0,0.035))] bg-[var(--table-column-header-bg,#F4ECD8)] px-2.5 py-2.5 text-left text-[10px] font-bold uppercase tracking-wider text-[var(--table-column-header-text-color,var(--table-column-header-text,#1e293b))] transition-colors hover:bg-white/10"
                     title="Nhấp để sắp xếp (Tăng dần → Giảm dần → Hủy sắp xếp)"
@@ -2218,7 +2183,7 @@ export function PivotSheet() {
                       {renderSortIndicator("l07")}
                     </div>
                     <div
-                      onMouseDown={(e) => handleResizeStart(e, "charge", 220)}
+                      onMouseDown={(e) => handleResizeStart(e, "charge")}
                       className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-amber-400 opacity-0 hover:opacity-100 transition-opacity"
                     />
                   </th>
@@ -2226,7 +2191,6 @@ export function PivotSheet() {
 
                 {!hiddenColumns.month && (
                   <th 
-                    style={{ width: columnWidths["month"] || 90, minWidth: columnWidths["month"] || 90, maxWidth: columnWidths["month"] || 90 }}
                     onClick={() => toggleSort("month")}
                     className="relative cursor-pointer border-r border-[var(--grid-line-color,rgba(0,0,0,0.035))] bg-[var(--table-column-header-bg,#F4ECD8)] px-2.5 py-2.5 text-center text-[10px] font-bold uppercase tracking-wider text-[var(--table-column-header-text-color,var(--table-column-header-text,#1e293b))] transition-colors hover:bg-white/10"
                     title="Nhấp để sắp xếp (Tăng dần → Giảm dần → Hủy sắp xếp)"
@@ -2236,7 +2200,7 @@ export function PivotSheet() {
                       {renderSortIndicator("month")}
                     </div>
                     <div
-                      onMouseDown={(e) => handleResizeStart(e, "month", 90)}
+                      onMouseDown={(e) => handleResizeStart(e, "month")}
                       className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-amber-400 opacity-0 hover:opacity-100 transition-opacity"
                     />
                   </th>
@@ -2245,11 +2209,9 @@ export function PivotSheet() {
                 {safeTypeColumns.map((type, idx) => {
                   if (isTypeColHidden(type, idx)) return null;
                   const colKey = `type_${type}`;
-                  const w = columnWidths[colKey] || 120;
                   return (
                     <th 
                       key={type}
-                      style={{ width: w, minWidth: w, maxWidth: w }}
                       onClick={() => toggleSort(colKey)}
                       className="relative cursor-pointer border-r border-[var(--grid-line-color,rgba(0,0,0,0.035))] bg-[var(--table-column-header-bg,#F4ECD8)] px-2.5 py-2.5 text-right text-[10px] font-bold uppercase tracking-wider text-[var(--table-column-header-text-color,var(--table-column-header-text,#1e293b))] transition-colors hover:bg-white/10"
                       title="Nhấp để sắp xếp (Tăng dần → Giảm dần → Hủy sắp xếp)"
@@ -2259,7 +2221,7 @@ export function PivotSheet() {
                         {renderSortIndicator(colKey)}
                       </div>
                       <div
-                        onMouseDown={(e) => handleResizeStart(e, colKey, 120)}
+                        onMouseDown={(e) => handleResizeStart(e, colKey)}
                         className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-amber-400 opacity-0 hover:opacity-100 transition-opacity"
                       />
                     </th>
@@ -2268,18 +2230,17 @@ export function PivotSheet() {
 
                 {!hiddenColumns.grandTotal && (
                   <th 
-                    style={{ width: columnWidths["grandTotal"] || 140, minWidth: columnWidths["grandTotal"] || 140, maxWidth: columnWidths["grandTotal"] || 140 }}
                     onClick={() => toggleSort("rowTotal")}
-                    className="relative cursor-pointer bg-[var(--table-column-header-bg,#F4ECD8)] px-3 py-2.5 text-right text-[10px] font-extrabold uppercase tracking-wider text-[var(--table-column-header-text-color,var(--table-column-header-text,#1e293b))] transition-colors hover:bg-white/15"
-                    title="Nhấp để sắp xếp (Tăng dần → Giảm dần → Hủy sắp xếp)"
+                    className="pivot-master-total-cell cursor-pointer bg-[var(--table-column-header-bg,#F4ECD8)] px-3 py-2.5 text-right text-[10px] font-extrabold uppercase tracking-wider text-[var(--table-column-header-text-color,var(--table-column-header-text,#1e293b))] transition-colors hover:bg-white/15"
+                    title="Tổng TOTAL PAYMENT từ Gross Pay. Nhấp để sắp xếp."
                   >
                     <div className="inline-flex items-center justify-end gap-1 w-full">
                       <span>TỔNG CỘNG</span>
                       {renderSortIndicator("rowTotal")}
                     </div>
                     <div
-                      onMouseDown={(e) => handleResizeStart(e, "grandTotal", 140)}
-                      className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-amber-400 opacity-0 hover:opacity-100 transition-opacity"
+                      onMouseDown={(e) => handleResizeStart(e, "grandTotal")}
+                      className="absolute left-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-amber-400 opacity-0 hover:opacity-100 transition-opacity"
                     />
                   </th>
                 )}
@@ -2305,11 +2266,9 @@ export function PivotSheet() {
                     const type = safeTypeColumns[idx];
                     if (isTypeColHidden(type, idx)) return null;
                     const colKey = `type_${type}`;
-                    const w = columnWidths[colKey] || 120;
                     return (
                       <td 
                         key={idx} 
-                        style={{ width: w, minWidth: w, maxWidth: w }}
                         className="border-r-0 border-l-0 bg-[var(--table-column-header-bg,#F4ECD8)] px-2.5 py-2.5 text-right text-xs font-black tabular-nums text-[var(--table-column-header-text-color,var(--table-column-header-text,inherit))]"
                       >
                         {v ? formatNumber(v) : "0"}
@@ -2318,8 +2277,7 @@ export function PivotSheet() {
                   })}
                   {!hiddenColumns.grandTotal && (
                     <td 
-                      style={{ width: columnWidths["grandTotal"] || 140, minWidth: columnWidths["grandTotal"] || 140, maxWidth: columnWidths["grandTotal"] || 140 }}
-                      className="border-r-0 border-l-0 bg-[var(--table-column-header-bg,#F4ECD8)] px-3 py-2.5 text-right text-xs font-black tabular-nums text-[var(--table-column-header-text-color,var(--table-column-header-text,inherit))]"
+                      className="pivot-master-total-cell border-r-0 border-l-0 bg-[var(--table-column-header-bg,#F4ECD8)] px-3 py-2.5 text-right text-xs font-black tabular-nums text-[var(--table-column-header-text-color,var(--table-column-header-text,inherit))]"
                     >
                       {superGrandTotal ? formatNumber(superGrandTotal) : "0"}
                     </td>

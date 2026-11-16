@@ -1436,6 +1436,23 @@ select:not([multiple]):not(.title-select-plain):focus {
   color: var(--card-foreground, var(--foreground));
 }
 
+.pivot-master-scroll {
+  max-inline-size: 100%;
+  overscroll-behavior-inline: contain;
+}
+
+.pivot-master-table .pivot-master-total-cell {
+  position: sticky;
+  inset-inline-end: 0;
+  z-index: 1;
+  white-space: nowrap;
+  box-shadow: -1px 0 0 var(--grid-line-color, var(--border));
+}
+
+.pivot-master-table .pivot-master-data-row > .pivot-master-total-cell {
+  background-color: var(--table-data-bg, var(--card, #fff));
+}
+
 .master-theme-panel {
   background: var(--card) !important;
   border-color: var(--border) !important;

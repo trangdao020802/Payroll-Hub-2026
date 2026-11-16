@@ -22,7 +22,7 @@ import {
   prepareTransactionBankExportRows,
   type WorkbookExportDefinition,
 } from "./excel-export";
-import { buildPivotFromAppData, getPivotDataMonths, getPivotSourceLabels, omitPivotMonths, readPivotMktTypeCache, refreshPivotRosterCache } from "./pivot-utils";
+import { buildPivotFromAppData, getPivotDataMonths, getPivotRowTotal, getPivotSourceLabels, omitPivotMonths, readPivotMktTypeCache, refreshPivotRosterCache } from "./pivot-utils";
 import { grossPayRowAmount, grossPayRowVisible, grossPayTableMonth } from "./gross-pay";
 import {
   canonicalTransactionHeaders,
@@ -446,13 +446,12 @@ const buildPivotRows = (
                     : l07,
                 Month: month,
               };
-              let total = 0;
+              const total = getPivotRowTotal(bucket);
               typeColumns.forEach((type) => {
                 const amount = Number(bucket[type] || 0);
                 row[type] = amount;
                 businessTotals[type] += amount;
                 grandTotals[type] += amount;
-                total += amount;
               });
               row["Grand Total"] = total;
               rows.push(row);
