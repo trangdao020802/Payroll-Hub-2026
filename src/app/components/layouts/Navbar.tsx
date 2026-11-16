@@ -111,6 +111,7 @@ export function Navbar({ onOpenSettings, onResetTables, resetDisabled }: NavbarP
   const isTimesheetPage = location.pathname === "/centers";
   
   const [masterActiveTab, setMasterActiveTab] = useState(() => {
+    if (location.pathname === "/pivot") return "Pivot";
     return (localStorage.getItem("master_ae_active_tab") as string) || "Sheet1_AE";
   });
 
@@ -145,7 +146,7 @@ export function Navbar({ onOpenSettings, onResetTables, resetDisabled }: NavbarP
     };
   }, []);
 
-  const lookupPath = location.pathname;
+  const lookupPath = location.pathname === "/pivot" ? "/master-ae" : location.pathname;
   const currentTabId =
     lookupPath === "/master-ae" ? masterActiveTab :
     lookupPath === "/audit" ? auditActiveTab :
@@ -275,7 +276,7 @@ export function Navbar({ onOpenSettings, onResetTables, resetDisabled }: NavbarP
         <div className="navbar-actions flex shrink-0 items-center gap-6">
           <nav className="hidden md:flex gap-6 items-center">
               {navigationItems.filter((item) => item.id !== "dashboard").map((item) => {
-                const isActive = location.pathname === item.path;
+                const isActive = lookupPath === item.path;
                 const toneClass =
                   item.id === "centers" || item.id === "timesheet"
                     ? { activeText: "text-[#574116]", line: "bg-[#FBE8B9]", hoverText: "hover:text-[#574116]" }

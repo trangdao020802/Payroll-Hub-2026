@@ -38,7 +38,7 @@ export default function App() {
           e.stopPropagation();
           window.dispatchEvent(new Event("app-data-refresh"));
           const pathname = window.location.pathname.toLowerCase();
-          if (pathname.startsWith("/master-ae")) {
+          if (pathname.startsWith("/master-ae") || pathname === "/pivot") {
             window.dispatchEvent(new Event("trigger-pivot-refresh"));
             window.dispatchEvent(new Event("master-ae-request-refresh"));
           } else if (pathname.startsWith("/centers")) {

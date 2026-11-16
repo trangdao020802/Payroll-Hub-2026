@@ -3,12 +3,13 @@ import { parsePayrollMonth } from "../../lib/utils/hold-carryover";
 import { findMasterRosterSheetName } from "../../lib/utils/master-sheet-utils";
 import { resolveMasterSpecialCenter } from "../../lib/utils/master-special-centers";
 import { grossPayRowVisible } from "../../lib/utils/gross-pay";
+import { fitPivotColumns } from "../../lib/utils/pivot-column-layout";
 import { registerTableExport } from "../../lib/utils/table-excel";
 import { chooseExcelExport } from "../../components/ExportScopeDialog";
 import { ConfirmDialog } from "../../components/shared/ConfirmDialog";
 import { isAhpBuValue } from "../../components/DataTable";
 /* eslint-disable @typescript-eslint/no-explicit-any, react-hooks/set-state-in-effect, react-hooks/purity, @typescript-eslint/no-unused-vars */
-import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from "react";
 import * as XLSX from "xlsx";
 import {
   Download,
@@ -383,6 +384,7 @@ const PIVOT_COLUMN_WIDTHS: Record<string, number> = {
 };
 const PIVOT_TYPE_WIDTH = 98;
 const minimumColumnWidth = (key: string) => key === "grandTotal" ? 112 : 45;
+const PIVOT_LABEL_MIN_WIDTHS = { no: 52, business: 64, charge: 96, month: 70 };
 
 export function PivotSheet() {
   const { appData, updateAppData, isLoading: isAppDataLoading } = useAppData();
@@ -447,6 +449,22 @@ export function PivotSheet() {
     const width = Number.isFinite(saved) && saved > 0 ? saved : PIVOT_COLUMN_WIDTHS[key] || PIVOT_TYPE_WIDTH;
     return Math.max(minimumColumnWidth(key), width);
   }, [columnWidths]);
+
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  const [tableViewportWidth, setTableViewportWidth] = useState(0);
+  useLayoutEffect(() => {
+    const scroller = tableScrollRef.current;
+    if (!scroller) return;
+    const measure = () => setTableViewportWidth(scroller.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, []);
 
   const resizingColRef = useRef<{ colKey: string; startX: number; startWidth: number } | null>(null);
 
@@ -1354,14 +1372,6 @@ export function PivotSheet() {
     toast.success("Đã tự động căn chỉnh độ rộng cột Pivot Master theo dữ liệu!");
   }, [safeTypeColumns, sortedFlatRows, isTypeColHidden]);
 
-  const visibleTableWidth = useMemo(() => {
-    const keys = Object.keys(PIVOT_COLUMN_WIDTHS).filter(key => !hiddenColumns[key]);
-    safeTypeColumns.forEach((type, index) => {
-      if (!isTypeColHidden(type, index)) keys.push(`type_${type}`);
-    });
-    return keys.reduce((width, key) => width + getColumnWidth(key), 0);
-  }, [getColumnWidth, hiddenColumns, safeTypeColumns, isTypeColHidden]);
-
   const totalRowsCount = sortedFlatRows.length;
   const totalPages =
     rowsPerPage === Infinity
@@ -1380,21 +1390,56 @@ export function PivotSheet() {
     rowsPerPage === Infinity
       ? sortedFlatRows
       : sortedFlatRows.slice(startIndex, endIndex);
-  const buSubtotals = new Map<
-    string,
-    { values: number[]; rowTotal: number }
-  >();
-  allFlatRows.forEach((row) => {
-    const subtotal = buSubtotals.get(row.bu) || {
-      values: new Array(safeTypeColumns.length).fill(0),
-      rowTotal: 0,
+  const buSubtotals = useMemo(() => {
+    const subtotals = new Map<string, { values: number[]; rowTotal: number }>();
+    for (const row of allFlatRows) {
+      const subtotal = subtotals.get(row.bu) ?? {
+        values: new Array<number>(safeTypeColumns.length).fill(0), rowTotal: 0,
+      };
+      row.values.forEach((value, index) => { subtotal.values[index] += value; });
+      subtotal.rowTotal += row.rowTotal;
+      subtotals.set(row.bu, subtotal);
+    }
+    return subtotals;
+  }, [allFlatRows, safeTypeColumns.length]);
+
+  const amountColumnMinimums = useMemo(() => {
+    const totalIndex = grandTotals.length;
+    const limits = Array.from({ length: totalIndex + 1 }, () => ({ min: 0, max: 0 }));
+    const include = (values: number[], total: number) => {
+      values.forEach((value, index) => {
+        limits[index].min = Math.min(limits[index].min, value);
+        limits[index].max = Math.max(limits[index].max, value);
+      });
+      limits[totalIndex].min = Math.min(limits[totalIndex].min, total);
+      limits[totalIndex].max = Math.max(limits[totalIndex].max, total);
     };
-    row.values.forEach((value, index) => {
-      subtotal.values[index] += value;
+    allFlatRows.forEach(row => include(row.values, row.rowTotal));
+    buSubtotals.forEach(row => include(row.values, row.rowTotal));
+    include(grandTotals, superGrandTotal);
+    const amountWidth = (amount: number) => Array.from(formatNumber(amount)).reduce(
+      (width, character) => width + (/\d/.test(character) ? 8 : character === "-" ? 6 : 4), 14,
+    );
+    return limits.map(({ min, max }) => Math.max(amountWidth(min), amountWidth(max)));
+  }, [allFlatRows, buSubtotals, grandTotals, superGrandTotal]);
+
+  const tableLayout = useMemo(() => {
+    const columns = Object.entries(PIVOT_LABEL_MIN_WIDTHS)
+      .filter(([key]) => !hiddenColumns[key])
+      .map(([key, minimum]) => ({ key, minimum, preferred: getColumnWidth(key) }));
+    safeTypeColumns.forEach((type, index) => {
+      if (isTypeColHidden(type, index)) return;
+      const key = `type_${type}`;
+      columns.push({ key, minimum: Math.max(62, amountColumnMinimums[index]), preferred: getColumnWidth(key) });
     });
-    subtotal.rowTotal += row.rowTotal;
-    buSubtotals.set(row.bu, subtotal);
-  });
+    if (!hiddenColumns.grandTotal) {
+      columns.push({
+        key: "grandTotal", minimum: Math.max(112, amountColumnMinimums[safeTypeColumns.length]),
+        preferred: getColumnWidth("grandTotal"),
+      });
+    }
+    return fitPivotColumns(columns, tableViewportWidth);
+  }, [amountColumnMinimums, getColumnWidth, hiddenColumns, isTypeColHidden, safeTypeColumns, tableViewportWidth]);
   const lastRowIdByBu = new Map<string, number>();
   sortedFlatRows.forEach((row) => {
     lastRowIdByBu.set(row.bu, row.globalRowId);
@@ -1407,7 +1452,7 @@ export function PivotSheet() {
     if (paginatedRows.length === 0) {
       return (
         <tr>
-          <td colSpan={6 + safeTypeColumns.length} className="bg-card py-12 text-center text-sm text-muted-foreground">
+          <td colSpan={Math.max(1, tableLayout.columns.length)} className="bg-card py-12 text-center text-sm text-muted-foreground">
             <span>Chưa có dữ liệu. Vui lòng tải file ở bảng <span className="font-semibold text-foreground/70">Setting Master</span> và nhấn <span className="font-semibold text-foreground/70">Xử lý dữ liệu</span>.</span>
           </td>
         </tr>
@@ -1422,7 +1467,7 @@ export function PivotSheet() {
       return (
         <React.Fragment key={`${item.bu}-${item.l07}-${item.month}`}>
           <tr
-            className="pivot-master-data-row border-b border-border bg-[var(--table-data-bg,var(--card))] transition-colors"
+            className="pivot-master-data-row border-b border-border bg-[var(--table-data-bg,var(--card))] font-medium transition-colors"
           >
           {!hiddenColumns.no && (
             <td 
@@ -1638,7 +1683,7 @@ export function PivotSheet() {
 
   return (
     <div 
-      className="pivot-master-frame unified-table-frame table-container relative flex h-full w-full min-w-0 max-w-full flex-col gap-0 overflow-hidden border border-border bg-card p-0 text-card-foreground shadow-xs"
+      className="pivot-master-frame unified-table-frame table-container relative z-10 flex h-full min-h-0 w-full min-w-0 max-w-full flex-1 flex-col gap-0 overflow-hidden border border-border bg-card p-0 text-card-foreground shadow-xs"
       style={{
         borderRadius: "var(--table-radius, 12px)",
         borderWidth: "1px",
@@ -1648,31 +1693,28 @@ export function PivotSheet() {
     >
       {/* HEADER SECTION */}
       <div 
-        className="unified-table-frame-header flex min-h-[56px] shrink-0 items-center justify-between gap-3 border-b border-border bg-[var(--table-header-bg,#FAF3E8)] px-3 py-2"
+        className="unified-table-frame-header flex min-h-[56px] shrink-0 items-center justify-between gap-3 border-b border-border bg-[var(--table-header-bg,#FAF3E8)] px-3 py-2 select-none"
         style={{ backgroundColor: "var(--table-header-bg, #FAF3E8)", minHeight: "56px" }}
       >
-        <div className="flex w-full min-w-0 items-center">
-          <div className="app-table-title-lockup min-w-0">
+        <div className="pivot-master-heading flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <div className="app-table-title-lockup min-w-0 flex-1 basis-[160px]">
             <div className="app-table-title-line">
               <TableInitialMark
                 label="PIVOT MASTER COST ALLOCATION BY BU, L07 & TASK TYPE"
                 className="shrink-0 text-primary"
               />
-              <h3 className="truncate text-[15px] font-bold leading-[22px] tracking-tight text-foreground">
-                <TableTitleRemainder
-                  label="PIVOT MASTER COST ALLOCATION BY BU, L07 & TASK TYPE"
-                  className="app-table-title-remainder--expanded text-[15px]"
-                />
+              <h3 className="truncate font-bold tracking-tight text-foreground" style={{ fontSize: "13px", lineHeight: "23px", height: "18.0012px" }}>
+                <TableTitleRemainder label="PIVOT MASTER COST ALLOCATION BY BU, L07 & TASK TYPE" />
               </h3>
             </div>
-            <p className="app-table-title-meta truncate text-[10px] font-medium leading-[14px] text-muted-foreground">
+            <p className="app-table-title-meta truncate font-medium text-muted-foreground" style={{ fontSize: "10px", lineHeight: "14.375px" }}>
               Tổng hợp chi phí theo BU, L07 và loại · {totalCenters} trung tâm
             </p>
           </div>
 
           {/* Compact right-side controls. Keep their combined width bounded so
               the month selector cannot be pushed outside the table card. */}
-          <div className="ml-auto grid shrink-0 grid-cols-[minmax(108px,auto)_108px_28px] items-end gap-1.5">
+          <div className="ml-auto grid max-w-full shrink-0 grid-cols-[minmax(108px,auto)_100px_auto] items-end gap-2">
             {/* TỔNG TIỀN */}
             <div className="flex min-w-[108px] flex-col items-stretch border-l border-border/60 pl-2">
               <span className="whitespace-nowrap text-right pr-[5px] text-[9px] font-bold uppercase tracking-tighter text-foreground/60">
@@ -1686,7 +1728,7 @@ export function PivotSheet() {
             </div>
 
             {/* Month Filter Selector */}
-            <div className="flex w-[108px] min-w-0 flex-col items-stretch">
+            <div className="flex min-w-0 flex-col items-stretch">
               <span className="whitespace-nowrap text-right pl-0.5 pr-1.5 text-[9px] font-bold uppercase tracking-tighter text-foreground/60">
                 THÁNG
               </span>
@@ -1721,11 +1763,12 @@ export function PivotSheet() {
               <button
                 type="button"
                 onClick={() => setIsSettingsOpen(!isSettingsOpen)}
-                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-border bg-card text-card-foreground shadow-2xs transition-all hover:border-primary/40 hover:bg-primary/[0.05] hover:text-primary active:scale-95"
+                className="group flex h-8 cursor-pointer items-center gap-1 rounded-full border border-border bg-card px-3 text-foreground shadow-sm transition-all hover:bg-muted active:scale-95"
                 title="Cài đặt & Tiện ích Pivot Master"
                 aria-label="Cài đặt Pivot Master"
               >
                 <Settings className="h-3.5 w-3.5 text-primary" />
+                <ChevronDown className="h-3 w-3 opacity-70" />
               </button>
 
               {isSettingsOpen && (
@@ -2020,38 +2063,30 @@ export function PivotSheet() {
       <div 
         className="table-body-region flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--table-data-bg,var(--card,#fff))]"
       >
-        <div className="pivot-master-scroll relative min-h-0 min-w-0 w-full flex-1 overflow-auto custom-scrollbar" role="region" aria-label="Chi tiết Pivot Master" tabIndex={0}>
+        <div ref={tableScrollRef} className="pivot-master-scroll relative min-h-0 min-w-0 w-full flex-1 overflow-auto custom-scrollbar" role="region" aria-label="Chi tiết Pivot Master" tabIndex={0}>
           <table
             className="pivot-master-table border-separate border-spacing-0 select-none table-fixed bg-[var(--table-data-bg,var(--card,#fff))] text-left text-xs"
+            data-compact={tableLayout.compact ? "true" : undefined}
             style={{
               fontFamily: "var(--font-table, var(--font-main))",
               fontSize: "13px",
               width: "100%",
-              minWidth: visibleTableWidth,
+              minWidth: tableLayout.width,
             }}
           >
             <colgroup>
-              {!hiddenColumns.no && <col style={{ width: getColumnWidth("no") }} />}
-              {!hiddenColumns.business && <col style={{ width: getColumnWidth("business") }} />}
-              {!hiddenColumns.charge && <col style={{ width: getColumnWidth("charge") }} />}
-              {!hiddenColumns.month && <col style={{ width: getColumnWidth("month") }} />}
-              {safeTypeColumns.map((type, idx) =>
-                isTypeColHidden(type, idx) ? null : (
-                  <col key={type} style={{ width: getColumnWidth(`type_${type}`) }} />
-                ),
-              )}
-              {!hiddenColumns.grandTotal && <col style={{ width: getColumnWidth("grandTotal") }} />}
+              {tableLayout.columns.map(({ key, width }) => <col key={key} style={{ width }} />)}
             </colgroup>
             <thead className="sticky top-0 z-20 border-b border-border bg-[var(--table-column-header-bg,#F4ECD8)] font-bold text-[var(--table-column-header-text-color,var(--table-column-header-text,#1e293b))] shadow-2xs">
               <tr>
                 {!hiddenColumns.no && (
                   <th 
                     onClick={() => toggleSort("no")}
-                    className="group relative cursor-pointer align-middle border-r border-[var(--grid-line-color,rgba(0,0,0,0.035))] bg-[var(--table-column-header-bg,#F4ECD8)] px-2 py-2.5 text-center text-[10px] font-semibold tracking-wider text-[var(--table-column-header-text-color,var(--table-column-header-text,#1e293b))] transition-colors hover:bg-white/10"
+                    className="pivot-master-row-number group relative cursor-pointer align-middle border-r border-[var(--grid-line-color,rgba(0,0,0,0.035))] bg-[var(--table-column-header-bg,#F4ECD8)] px-2 py-2.5 text-center text-[10px] font-semibold tracking-wider text-[var(--table-column-header-text-color,var(--table-column-header-text,#1e293b))] transition-colors hover:bg-white/10"
                     style={{ textTransform: "none" }}
                     title="Nhấp để sắp xếp (Tăng dần → Giảm dần → Hủy sắp xếp)"
                   >
-                    <div className="inline-flex items-center justify-center gap-1">
+                    <div className="inline-flex flex-wrap items-center justify-center gap-1">
                       <span>No.</span>
                       {renderSortIndicator("no")}
                       <button
@@ -2210,7 +2245,7 @@ export function PivotSheet() {
 
         {/* PAGINATION FOOTER — đồng bộ với các bảng Master */}
         <div
-          className="table-footer-pagination unified-table-frame-footer flex h-[52px] shrink-0 items-center justify-between gap-3 border-t border-border bg-[var(--table-footer-bg,var(--table-header-bg,#FAF3E8))] px-3 py-1.5 text-muted-foreground"
+          className="table-footer-pagination unified-table-frame-footer flex min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border bg-[var(--table-footer-bg,var(--table-header-bg,#FAF3E8))] px-4 py-1.5 text-muted-foreground"
         >
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-1.5">

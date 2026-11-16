@@ -20,10 +20,10 @@ export type MasterAETab =
   | "BulkPayment"
   | "Pivot";
 
-export function useMasterAELogic() {
+export function useMasterAELogic(initialTab?: MasterAETab) {
   const { updateAppData } = useAppData();
   const [activeTab, setActiveTabInternal] = useState<MasterAETab>(() => {
-    return (localStorage.getItem("master_ae_active_tab") as MasterAETab) || "Sheet1_AE";
+    return initialTab || (localStorage.getItem("master_ae_active_tab") as MasterAETab) || "Sheet1_AE";
   });
   const setActiveTab = useCallback((tab: MasterAETab) => {
     localStorage.setItem("master_ae_active_tab", tab);

@@ -52,7 +52,7 @@ export const router = createBrowserRouter([
       {
         path: "pivot",
         lazy: async () => ({
-          Component: (await loadRouteModule("pivot", () => import("./pages/04-balance/PivotSheet"))).PivotSheet,
+          Component: (await loadRouteModule("master-ae", () => import("./pages/03-master/MasterAE"))).PivotMasterPage,
         }),
       },
     ],

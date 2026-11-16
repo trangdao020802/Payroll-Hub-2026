@@ -114,7 +114,11 @@ function getMasterTableTitle(tab: string, period: string): string {
   }
 }
 
-export function MasterAE() {
+export function PivotMasterPage() {
+  return <MasterAE initialTab="Pivot" />;
+}
+
+export function MasterAE({ initialTab }: { initialTab?: MasterAETab } = {}) {
   const { appData, updateAppData } = useAppData();
   const uiSettings = useUiSettings();
 
@@ -143,7 +147,7 @@ export function MasterAE() {
     handleCellChange,
     handleDeleteRow,
     clearCurrentTableData,
-  } = useMasterAELogic();
+  } = useMasterAELogic(initialTab);
 
   const restoreTable = useTableRestore();
   const handleRefreshData = useCallback(() => {

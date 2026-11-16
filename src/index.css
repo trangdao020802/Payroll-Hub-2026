@@ -894,7 +894,7 @@ html[data-title-font-include-initial="true"] #trial-balance-summary .trial-balan
     z-index: 45 !important;
   }
   
-  .master-ae-table-wrapper .total-row,
+  .master-ae-table-wrapper .total-row:where(:not(.pivot-master-subtotal-row)),
   .master-ae-table-wrapper tfoot td {
     position: sticky !important;
     bottom: 0 !important;
@@ -914,7 +914,7 @@ html[data-title-font-include-initial="true"] #trial-balance-summary .trial-balan
     display: table-cell !important;
   }
 
-  .master-ae-table-wrapper:not(.pivot-table-container) table {
+  .master-ae-table-wrapper:not(.pivot-table-container) table:where(:not(.pivot-master-table)) {
     table-layout: auto !important;
     width: 100% !important;
     min-width: 100% !important;
@@ -1439,13 +1439,45 @@ select:not([multiple]):not(.title-select-plain):focus {
 .pivot-master-scroll {
   max-inline-size: 100%;
   overscroll-behavior-inline: contain;
+  scrollbar-gutter: stable;
+}
+
+.pivot-master-frame .unified-table-frame-header > .pivot-master-heading {
+  overflow: visible;
+}
+
+.pivot-master-table > :is(thead, tbody, tfoot) > tr > :is(th, td) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.pivot-master-table[data-compact="true"] > :is(thead, tbody, tfoot) > tr > :is(th, td),
+.pivot-master-table thead th.pivot-master-row-number {
+  padding-inline: 6px !important;
+}
+
+.pivot-master-frame .pivot-master-table thead th {
+  height: 40px !important;
+  padding-block: 4px !important;
+  font-size: 10px !important;
+}
+
+.pivot-master-frame .pivot-master-table thead th :where(div, span, button) {
+  font-size: inherit !important;
+}
+
+.pivot-master-table .pivot-master-data-row > td {
+  height: 56px;
+}
+
+.pivot-master-table tfoot td {
+  height: 52px;
 }
 
 .pivot-master-table .pivot-master-total-cell {
   position: sticky;
   inset-inline-end: 0;
   z-index: 1;
-  white-space: nowrap;
   box-shadow: -1px 0 0 var(--grid-line-color, var(--border));
 }
 
@@ -2948,7 +2980,7 @@ div.audit-data-table-wrapper {
 /* Pivot data rows follow the same regular-weight hierarchy as DataTable. */
 .pivot-master-table tbody tr:not(.pivot-master-subtotal-row) > td,
 .pivot-master-table tbody tr:not(.pivot-master-subtotal-row) > td > span {
-  font-weight: 400 !important;
+  font-weight: inherit !important;
 }
 
 .pivot-master-table tbody tr.pivot-master-subtotal-row > td,
