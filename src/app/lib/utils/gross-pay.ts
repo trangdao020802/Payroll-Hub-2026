@@ -8,6 +8,28 @@ export function normalizeGrossPayBusiness(value: unknown): string {
   return business === "UNKNOWN" || !business ? "OTHER" : business;
 }
 
+export function grossPayRowAmount(row: Record<string, unknown>): number | undefined {
+  const rawAmount = [row["TOTAL PAYMENT"], row["Payment Amount"], row["Grand Total"],
+    row["GRAND TOTAL"], row["Total Payment"], row["Số tiền"], row["Sale Incentive Amount"],
+    row["TOTAL"], row["THỰC NHẬN"]].find(value => value != null && String(value).trim() !== "");
+  return rawAmount === undefined ? undefined : parseMoneyToNumber(rawAmount);
+}
+
+export function grossPayRowVisible(row: Record<string, unknown>): boolean {
+  return !!row && !row._isSubtotal && !row._isTotalRow &&
+    (row._isNew === true || !!String(row["ID Number"] || row.id_number || row["Mã AE"] || row["Mã ae"] || "").trim());
+}
+
+export function grossPayTableMonth(row: Record<string, unknown>, reportingMonth: string): string {
+  if (!row) return reportingMonth;
+  const month = row["Tháng báo cáo"] || row._fileMonth || row["Tháng"] || row.Month || row.month || row["Report Month"];
+  const label = String(month || "").trim();
+  if (!label) return reportingMonth;
+  const short = label.match(/^(?:THÁNG|THANG|T)?\s*(0?[1-9]|1[0-2])$/i);
+  if (short) return `${short[1].padStart(2, "0")}.${reportingMonth.slice(-4)}`;
+  return parsePayrollMonth(label.replace(/(\d)\s+((?:19|20)\d{2})$/, "$1.$2"))?.dot || label;
+}
+
 /** Report totals come from employee rows in Gross Pay, before deductions. */
 export function grossPayTotalsByMonth(rows: readonly Record<string, unknown>[], reportMonth?: string) {
   const selected = reportMonth === undefined ? undefined : parsePayrollMonth(reportMonth)?.dot;
@@ -19,9 +41,7 @@ export function grossPayTotalsByMonth(rows: readonly Record<string, unknown>[], 
     const month = payrollRowMonth(row);
     if (!month || (selected && month !== selected)) continue;
     const business = normalizeGrossPayBusiness(row.Business || row.BU);
-    const rawAmount = [row["TOTAL PAYMENT"], row["Payment Amount"], row["Grand Total"], row["GRAND TOTAL"], row["Total Payment"]]
-      .find(value => value != null && String(value).trim() !== "");
-    const amount = parseMoneyToNumber(rawAmount);
+    const amount = grossPayRowAmount(row) ?? 0;
     const monthTotals = totals.get(month) || new Map<string, number>();
     monthTotals.set(business, (monthTotals.get(business) || 0) + amount);
     totals.set(month, monthTotals);

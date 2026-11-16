@@ -2,7 +2,9 @@
 import React, { useMemo, useRef, useState, useCallback, useEffect } from "react";
 import { useTableRestore } from '../../hooks/useTableRestore';
 import { TableRestoreButton } from '../../components/TableRestoreButton';
-import { grossPayRowVisible, sourceRowIndex } from '../../lib/utils/table-originals';
+import { sourceRowIndex } from '../../lib/utils/table-originals';
+import { grossPayRowAmount, grossPayRowVisible, grossPayTableMonth } from '../../lib/utils/gross-pay';
+import { parsePayrollMonth } from '../../lib/utils/hold-carryover';
 import { chooseExcelExport } from "../../components/ExportScopeDialog";
 import { downloadTableExcel } from "../../lib/utils/table-excel";
 import { useAppData } from "../../lib/contexts/AppDataContext";
@@ -375,7 +377,7 @@ export function MasterAE() {
     const rawGlobal = appData.globalMonth || firstRowMonth || "03.2026";
     const parts = String(rawGlobal).split(".");
     const year = parts.length === 2 ? parts[1] : "2026";
-    return normalizeMonthLabel(rawGlobal, year) || "03.2026";
+    return parsePayrollMonth(rawGlobal)?.dot || normalizeMonthLabel(rawGlobal, year) || "03.2026";
   }, [appData.globalMonth, appData.Sheet1_AE?.data, appData.Hold_AE?.data, normalizeMonthLabel]);
 
   const currentData = useMemo(() => {
@@ -390,6 +392,10 @@ export function MasterAE() {
       // Map data to ensure "Tháng báo cáo" is correctly populated
       const mappedData = raw.data.map((r: any, sourceIndex: number) => {
         const mappedRow = { ...r, _originalIndex: sourceIndex };
+        if (activeTab === "Sheet1_AE") {
+          mappedRow["Tháng báo cáo"] = grossPayTableMonth(r, currentPeriodVal);
+          return mappedRow;
+        }
         const rawM = mappedRow["Tháng báo cáo"] || mappedRow["_fileMonth"] || mappedRow["Tháng"];
         if (rawM) {
           mappedRow["Tháng báo cáo"] = normalizeMonthLabel(rawM, globalYear);
@@ -407,7 +413,7 @@ export function MasterAE() {
           }
         }
         if (activeTab === "Sheet1_AE") {
-          if (!grossPayRowVisible(r)) return false;
+          return grossPayRowVisible(r) && r["Tháng báo cáo"] === currentPeriodVal;
         }
         const rawM = r["Tháng báo cáo"] || r["_fileMonth"] || r["Tháng"];
         if (!rawM) return true;
@@ -443,20 +449,12 @@ export function MasterAE() {
       ? tableSummaryState.rows
       : currentData.data;
 
-  const filteredSheet1Data = useMemo(() => {
-    const raw = appData.Sheet1_AE?.data || [];
-    const globalYear = currentPeriodVal.split(".")[1] || "2026";
-    
-    return raw.filter((r: any) => {
-      const rawM = r["Tháng báo cáo"] || r["_fileMonth"] || r["Tháng"];
-      if (!rawM) return true;
-      const rowM = normalizeMonthLabel(rawM, globalYear);
-      return rowM === currentPeriodVal;
-    });
-  }, [appData.Sheet1_AE?.data, currentPeriodVal, normalizeMonthLabel]);
+  const filteredSheet1Data = useMemo(() => (appData.Sheet1_AE?.data || []).filter(row =>
+    grossPayRowVisible(row) && grossPayTableMonth(row, currentPeriodVal) === currentPeriodVal,
+  ), [appData.Sheet1_AE?.data, currentPeriodVal]);
 
   const totalSheet1Filtered = useMemo(() => {
-    return filteredSheet1Data.reduce((acc, row: any) => acc + parseMoneyToNumber(row["TOTAL PAYMENT"] || row["Total Payment"] || row["Số tiền"] || row["Sale Incentive Amount"] || row["Grand Total"] || row["Payment Amount"] || 0), 0);
+    return filteredSheet1Data.reduce((sum, row) => sum + (grossPayRowAmount(row) ?? 0), 0);
   }, [filteredSheet1Data]);
 
   const currentTabTotalColumn = useMemo(() => {
@@ -490,12 +488,16 @@ export function MasterAE() {
   }, [currentData.headers, currentData.data]);
 
   const currentTabTotalSum = useMemo(() => {
-    if (!currentTabTotalColumn || !Array.isArray(currentSummaryRows)) return 0;
+    if (!Array.isArray(currentSummaryRows)) return 0;
+    if (activeTab === "Sheet1_AE") {
+      return currentSummaryRows.reduce((sum, row) => sum + (grossPayRowVisible(row) ? grossPayRowAmount(row) ?? 0 : 0), 0);
+    }
+    if (!currentTabTotalColumn) return 0;
     return currentSummaryRows.reduce((sum: number, row: any) => {
       if (!row || row._isTotalRow) return sum;
       return sum + parseMoneyToNumber(row[currentTabTotalColumn]);
     }, 0);
-  }, [currentSummaryRows, currentTabTotalColumn]);
+  }, [activeTab, currentSummaryRows, currentTabTotalColumn]);
 
   const currentTableSubtitle = useMemo(() => {
     switch (activeTab) {

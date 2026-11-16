@@ -165,11 +165,13 @@ test("Master batch export covers all four pages and every permanent child table"
       data: [
         {
           "Tháng báo cáo": "02.2026",
+          _fileMonth: "01.2026",
           BU: "AHN",
           L07: "HN0001.PHY",
           "ID Number": "001",
           "Full name": "EMPLOYEE ONE",
           "TOTAL PAYMENT": 1000,
+          "CHARGE TO LXO": 900,
         },
       ],
     },
@@ -217,7 +219,7 @@ test("Master batch export covers all four pages and every permanent child table"
       ],
     },
     Bank_North_AE: { headers: [], data: [] },
-    Master_Roster: [],
+    Master_Roster: [{ month: "01.2026", l07: "HN0001.PHY", durationHours: 3, type: "LPAR01" }],
   } as unknown as AppData;
 
   const definition = createMasterExportDefinition(appData);
@@ -260,6 +262,12 @@ test("Master batch export covers all four pages and every permanent child table"
   );
   assert.equal(reconciliation?.table?.rows[0]?.["ID NUMBER"], "001");
   assert.equal(reconciliation?.table?.rows[0]?.["Diff"], 0);
+
+  const pivotRows = masterTables.find(node => node.sheetName === "Pivot Master")?.table?.rows || [];
+  assert.equal(pivotRows[0]?.Month, "02.2026");
+  assert.equal(pivotRows[0]?.LXO, 900);
+  assert.equal(pivotRows[0]?.["CHÊNH LỆCH GROSS PAY"], 100);
+  assert.equal(pivotRows.at(-1)?.["Grand Total"], 1000);
 });
 
 test("section-wide Excel actions live inside each table action icon, not the navbar", () => {

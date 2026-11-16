@@ -3,8 +3,10 @@ import test from "node:test";
 import * as XLSX from "xlsx";
 import {
   applyPivotMktTypeCache, buildPivotFromAppData, extractPivotMktTypeData,
-  omitPivotMonths, updatePivotMktTypeCache,
+  getPivotSourceKeys, GROSS_PAY_DIFFERENCE, MKT_ALLOCATION_DIFFERENCE, omitPivotMonths,
+  refreshPivotRosterCache, reuseUnchangedPivotMonths, updatePivotMktTypeCache,
 } from "../src/app/lib/utils/pivot-utils";
+import { grossPayRowVisible, grossPayTotalsByMonth } from "../src/app/lib/utils/gross-pay";
 import { processExcelData } from "../src/app/workers/pivot.worker";
 
 function workbookFile(name: string, sheetName: string, rows: (string | number)[][]) {
@@ -82,4 +84,67 @@ test("Pivot replacement and deletion match month and year without adding prior s
   ], "09.2026");
   assert.equal(legacy.groupedData.AHN["HN0027.OPK"]["08.2026"].LPAR01, 60000);
   assert.equal(legacy.groupedData.AHN["HN0027.OPK"]["08.2025"].LPAR01, 60000);
+});
+
+test("Master Pivot uses the reported Gross Pay amount, including zero and grouped currency strings", () => {
+  const period = "10.2026";
+  const center = "HN0027.OPK";
+  const row = { "Tháng báo cáo": "Tháng 10 2026", _fileMonth: "09.2026", Business: "AHN", L07: center };
+  const pivot = buildPivotFromAppData([
+    { ...row, "ID Number": "1", "TOTAL PAYMENT": "1.254.600", "CHARGE TO LXO": "1,000,000", "CHARGE TO OTHER": 100000 },
+    { ...row, "ID Number": "2", "TOTAL PAYMENT": 0, "Payment Amount": 900000, "CHARGE TO LXO": 50000 },
+    { ...row, "ID Number": "3", "CHARGE TO LXO": 10000 },
+    { ...row, "ID Number": "4", L07: "", "TOTAL PAYMENT": "(33.500)" },
+    { ...row, "ID Number": "5", _isSubtotal: true, "TOTAL PAYMENT": 1254600 },
+    { ...row, "ID Number": "", "TOTAL PAYMENT": 200000 },
+  ].filter(grossPayRowVisible), [], [], "09.2026");
+  assert.deepEqual(pivot.groupedData, { AHN: {
+    [center]: { [period]: { LXO: 1060000, OTHER: 100000, [GROSS_PAY_DIFFERENCE]: 94600 } },
+    UNKNOWN: { [period]: { UNSPECIFIED: -33500 } },
+  } });
+});
+
+test("MKT roster detail and NTW reconcile to Gross Pay per BU and month without losing valid charge codes", () => {
+  const month = "10.2026";
+  const grossRow = (id: string, business: string, L07: string, amount: number) => ({
+    "ID Number": id, Business: business, L07, "Tháng báo cáo": month, "TOTAL PAYMENT": amount,
+  });
+  const grossRows = [
+    { ...grossRow("1", "AHN", "HN0027.OPK", 70000), LPAR01: 40000, "CHARGE TO LXO": 30000 },
+    grossRow("2", "AHN", "MKT LOCAL NORTH", 100000),
+    grossRow("3", "AHP", "MKT LOCAL NORTH_HP", 20000),
+    grossRow("4", "AHN", "NTW", 65000),
+  ];
+  const roster = [
+    { _sourceFile: "old.xlsx", month, chargeToCenterMkt: "Ocean Park", durationHours: 8, type: "LPAR" },
+    { _sourceFile: "latest.xlsx", month, l07: "MKT LOCAL NORTH", Class: "Ocean Park", durationHours: 2, type: "LPAR" },
+    { _sourceFile: "latest.xlsx", month, chargeToCenterMkt: "Hai Phong", durationHours: 3, type: "LDEM" },
+    { _sourceFile: "latest.xlsx", month, chargeToCenterMkt: "NTW", durationHours: 2, type: "LPAR" },
+  ];
+  const savedRoster = refreshPivotRosterCache(extractPivotMktTypeData(), roster, month);
+  const pivot = buildPivotFromAppData(grossRows, [], [], month, { savedRoster, reconcileToGrossPay: true });
+  assert.equal(pivot.groupedData.AHN["HN0027.OPK"][month].LPAR01, 80000);
+  assert.deepEqual(pivot.groupedData.AHN.NTW[month], { LPAR01: 40000, [MKT_ALLOCATION_DIFFERENCE]: 25000 });
+  assert.equal(pivot.groupedData.AHN[MKT_ALLOCATION_DIFFERENCE][month][MKT_ALLOCATION_DIFFERENCE], 60000);
+  assert.equal(pivot.groupedData.AHP["Hai Phong"][month].LDEM01, 60000);
+  assert.equal(pivot.groupedData.AHP[MKT_ALLOCATION_DIFFERENCE][month][MKT_ALLOCATION_DIFFERENCE], -40000);
+  for (const [bu, total] of grossPayTotalsByMonth(grossRows).get(month)!) {
+    const pivotTotal = Object.values(pivot.groupedData[bu]).flatMap(periods => Object.values(periods[month] ?? {}))
+      .reduce((sum, amount) => sum + amount, 0);
+    assert.equal(pivotTotal, total);
+  }
+});
+
+test("a changed or deleted Gross Pay period invalidates the corresponding Pivot cache only", () => {
+  const group = (september: number, october: number) => ({ AHN: { "HN0027.OPK": {
+    "09.2026": { LXO: september }, "10.2026": { LXO: october },
+  } } });
+  const baseline = group(100, 200);
+  const cached = group(110, 220);
+  const edited = group(100, 300);
+  assert.deepEqual(reuseUnchangedPivotMonths(edited, getPivotSourceKeys(edited), cached, getPivotSourceKeys(baseline)), group(110, 300));
+  assert.deepEqual(reuseUnchangedPivotMonths(edited, getPivotSourceKeys(edited), cached, getPivotSourceKeys(baseline), ["09.2026"]), edited);
+  const afterDelete = omitPivotMonths(edited, ["10.2026"]);
+  assert.deepEqual(reuseUnchangedPivotMonths(afterDelete, getPivotSourceKeys(afterDelete), cached, getPivotSourceKeys(baseline)),
+    omitPivotMonths(cached, ["10.2026"]));
 });

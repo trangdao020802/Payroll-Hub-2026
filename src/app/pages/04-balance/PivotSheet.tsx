@@ -2,6 +2,7 @@ import { TableRestoreButton } from '../../components/TableRestoreButton';
 import { parsePayrollMonth } from "../../lib/utils/hold-carryover";
 import { findMasterRosterSheetName } from "../../lib/utils/master-sheet-utils";
 import { resolveMasterSpecialCenter } from "../../lib/utils/master-special-centers";
+import { grossPayRowVisible } from "../../lib/utils/gross-pay";
 import { registerTableExport } from "../../lib/utils/table-excel";
 import { chooseExcelExport } from "../../components/ExportScopeDialog";
 import { ConfirmDialog } from "../../components/shared/ConfirmDialog";
@@ -34,16 +35,17 @@ import {
 } from "lucide-react";
 import { useAppData } from "../../lib/contexts/AppDataContext";
 import {
-  applyPivotMktTypeCache,
   buildPivotFromAppData,
   formatPivotTypeHeader,
   getPivotDataMonths,
   getPivotSourceLabels,
-  markPivotZhnSource,
+  getPivotSourceKeys,
+  isMasterPivotRosterRow,
   normalizePivotMonth,
   omitPivotMonths,
   readPivotMktTypeCache,
-  replacePivotCacheMonth,
+  refreshPivotRosterCache,
+  reuseUnchangedPivotMonths,
   PIVOT_CACHE_VERSION,
   updatePivotMktTypeCache,
   writePivotMktTypeCache,
@@ -388,7 +390,7 @@ export function PivotSheet() {
     } catch {
       // ignore
     }
-    return "ALL";
+    return normalizePivotMonth(appData.globalMonth || "03.2026");
   });
 
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -399,65 +401,10 @@ export function PivotSheet() {
     setCurrentPage(1);
   }, []);
 
-  const [groupedData, setGroupedData] = useState<Record<string, Record<string, Record<string, Record<string, number>>>>>(() => {
-    try {
-      const cached = localStorage.getItem("pivot_master_processed_data");
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        return parsed.cacheVersion === PIVOT_CACHE_VERSION
-          ? parsed.groupedData || {}
-          : {};
-      }
-    } catch (e) {
-      console.warn("Error reading pivot cache", e);
-    }
-    return {};
-  });
-
-  const [typeColumns, setTypeColumns] = useState<string[]>(() => {
-    try {
-      const cached = localStorage.getItem("pivot_master_processed_data");
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        return parsed.cacheVersion === PIVOT_CACHE_VERSION
-          ? parsed.typeColumns || []
-          : [];
-      }
-    } catch {
-      // ignore cache error
-    }
-    return [];
-  });
-
-  const [diagnosticLogs, setDiagnosticLogs] = useState<any[]>(() => {
-    try {
-      const cached = localStorage.getItem("pivot_master_processed_data");
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        return parsed.cacheVersion === PIVOT_CACHE_VERSION
-          ? parsed.diagnosticLogs || []
-          : [];
-      }
-    } catch {
-      // ignore cache error
-    }
-    return [];
-  });
-
-  const [_sourceInfo, _setSourceInfo] = useState<string>(() => {
-    try {
-      const cached = localStorage.getItem("pivot_master_processed_data");
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        return parsed.cacheVersion === PIVOT_CACHE_VERSION
-          ? parsed.sourceInfo || ""
-          : "";
-      }
-    } catch {
-      // ignore cache error
-    }
-    return "";
-  });
+  const [groupedData, setGroupedData] = useState<PivotGroupedData>({});
+  const [typeColumns, setTypeColumns] = useState<string[]>([]);
+  const [diagnosticLogs, setDiagnosticLogs] = useState<any[]>([]);
+  const [_sourceInfo, _setSourceInfo] = useState("");
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [rowsPerPage, setRowsPerPage] = useState<number>(() => {
     try {
@@ -559,6 +506,8 @@ export function PivotSheet() {
   } | null>(null);
 
   const [editValue, setEditValue] = useState<string>("");
+  const loadedSource = useRef<{ sourceKeys: Record<string, string>; hasProcessedGrossPay: boolean }>();
+  const loadVersion = useRef(0);
 
   const handleStartEdit = (bu: string, l07: string, month: string, field: string, currentValue: any) => {
     setEditingCell({ bu, l07, month, field });
@@ -575,6 +524,7 @@ export function PivotSheet() {
         sourceInfo: _sourceInfo,
         filter: selectedMonthFilter,
         reportingMonth: appData.globalMonth || "03.2026",
+        ...loadedSource.current,
         updatedAt: Date.now()
       }));
     } catch (e) {
@@ -764,44 +714,9 @@ export function PivotSheet() {
     }
   }, [rowsPerPage]);
 
-  useEffect(() => {
-    const handlePivotDataUpdated = (event: Event) => {
-      const detail = (event as CustomEvent).detail || {};
-      if (!detail.groupedData || typeof detail.groupedData !== "object") return;
-
-      const incomingTypeColumns = Array.isArray(detail.typeColumns)
-        ? detail.typeColumns
-        : [];
-      const mktTypeCache = readPivotMktTypeCache(
-        detail.groupedData,
-        incomingTypeColumns,
-      );
-      const restoredGroupedData = applyPivotMktTypeCache(
-        detail.groupedData,
-        mktTypeCache,
-      );
-      const restoredTypeColumns = mergePivotTypeColumns(
-        incomingTypeColumns,
-        mktTypeCache.typeColumns,
-      );
-
-      setGroupedData(restoredGroupedData);
-      setTypeColumns(restoredTypeColumns);
-      setDiagnosticLogs(
-        Array.isArray(detail.diagnosticLogs) ? detail.diagnosticLogs : [],
-      );
-      _setSourceInfo(String(detail.sourceInfo || ""));
-    };
-
-    window.addEventListener("pivot-data-updated", handlePivotDataUpdated);
-    return () =>
-      window.removeEventListener("pivot-data-updated", handlePivotDataUpdated);
-  }, []);
-
   const processFileBuffers = useCallback(async (fileList: { name: string; bank?: string; buffer: ArrayBuffer; month: string }[]) => {
-    const newGroupedData: Record<string, Record<string, Record<string, Record<string, number>>>> = {};
+    const grossRows: Record<string, unknown>[] = [];
     const mktGroupedData: PivotGroupedData = {};
-    const uniqueTypes = new Set<string>();
     const mktTypeColumns = new Set<string>();
     const mktMonths = new Set<string>();
     let processedMktFiles = 0;
@@ -868,70 +783,33 @@ export function PivotSheet() {
 
           if (centerColIdx === -1 || bankAccColIdx === -1) continue;
 
-          const chargeCols: { index: number; label: string }[] = [];
-          const seenLabels = new Set<string>();
-          headers.forEach((h: any, idx: number) => {
-            if (h) {
-              const strH = String(h).trim();
-              const uH = strH.toUpperCase();
-              if (
-                uH.includes("CENTER") ||
-                uH.includes("TRUNG TÂM") ||
-                uH.includes("NOTE") ||
-                uH.includes("STATUS") ||
-                uH.includes("ACCOUNT") ||
-                uH.includes("NAME") ||
-                uH.includes("TOTAL") ||
-                uH.includes("CODE") ||
-                uH.includes("THÁNG")
-              ) return;
-              if (uH.includes("CHARGE") || uH === "LXO" || uH === "EC" || uH === "PT-DEMO" || uH.includes("EXTRA") || uH.includes("INSTRUCTOR") || uH.includes("SUMMER") || uH.includes("BONUS")) {
-                const label = formatPivotTypeHeader(strH);
-                if (label && label !== "EXCLUDE" && !seenLabels.has(label)) {
-                  seenLabels.add(label);
-                  chargeCols.push({ index: idx, label });
-                  uniqueTypes.add(label);
-                }
-              }
-            }
+          const normalizedHeaders = headers.map((header: unknown) => {
+            const label = String(header || "").trim();
+            const upper = label.toUpperCase();
+            if (["LXO", "EC", "PT-DEMO"].includes(upper)) return `CHARGE TO ${upper}`;
+            return label;
           });
+          const amountColumns = ["TOTAL PAYMENT", "PAYMENT AMOUNT", "GRAND TOTAL", "TOTAL", "THỰC NHẬN"]
+            .map(label => normalizedHeaders.findIndex((header: string) => header.toUpperCase() === label))
+            .filter(index => index !== -1);
 
-          for (let i = headerRowIdx + 1; i < jsonData.length; i++) {
-            const row = jsonData[i];
-            if (!row || row.length === 0) continue;
-
-            const bankAccVal = row[bankAccColIdx];
-            if (bankAccVal === undefined || bankAccVal === null || String(bankAccVal).trim() === "") {
-              continue;
-            }
-
-            const rawCenter = row[centerColIdx];
-            if (!rawCenter) continue;
-
-            if (String(rawCenter).toUpperCase().includes("MKT")) {
-              continue;
-            }
-
-            const mapped = processNorthLogic(String(rawCenter));
-            const { bu, l07 } = mapped;
-
-            if (!newGroupedData[bu]) newGroupedData[bu] = {};
-            if (!newGroupedData[bu][l07]) newGroupedData[bu][l07] = {};
-            if (!newGroupedData[bu][l07][item.month]) newGroupedData[bu][l07][item.month] = {};
-            markPivotZhnSource(newGroupedData[bu][l07][item.month], l07, rawCenter);
-
-            chargeCols.forEach(col => {
-              const rawVal = row[col.index];
-              const val = parseExcelMoney(rawVal);
-
-              if (val === 0 && rawVal) {
-                newLogs.push({ Source: "NORTH", File: item.name, RawCenter: rawCenter, Column: col.label, RawValue: rawVal });
-              }
-
-              if (!newGroupedData[bu][l07][item.month][col.label]) {
-                newGroupedData[bu][l07][item.month][col.label] = 0;
-              }
-              newGroupedData[bu][l07][item.month][col.label] += val;
+          for (const row of jsonData.slice(headerRowIdx + 1)) {
+            if (!String(row?.[bankAccColIdx] ?? "").trim()) continue;
+            const center = String(row[centerColIdx] || "").trim();
+            const mapped = center ? processNorthLogic(center) : { l07: "", bu: "OTHER" };
+            const values = Object.fromEntries(normalizedHeaders
+              .map((header: string, index: number) => [header, row[index]])
+              .filter(([header]) => !!header));
+            const total = amountColumns
+              .map(index => row[index])
+              .find(value => value != null && String(value).trim() !== "");
+            grossRows.push({
+              ...values,
+              _rawAE: center,
+              L07: mapped.l07,
+              Business: mapped.bu,
+              "Tháng báo cáo": item.month,
+              ...(total === undefined ? {} : { "TOTAL PAYMENT": total }),
             });
           }
         } else if (processType === "MKT LOCAL NORTH") {
@@ -1004,7 +882,7 @@ export function PivotSheet() {
             const sourceCenter = row[centerColIdx];
             const resolvedSource = resolveMktRosterCenter(String(sourceCenter || "")).l07;
             const rawCenter = row[allocationColIdx] ||
-              (resolvedSource === "MKT LOCAL NORTH" && row[classColIdx]) ||
+              (resolvedSource.startsWith("MKT LOCAL NORTH") && row[classColIdx]) ||
               sourceCenter;
             if (!rawCenter) continue;
 
@@ -1032,17 +910,7 @@ export function PivotSheet() {
 
             const typeVal = formatPivotTypeHeader(rawType || "UNSPECIFIED");
             if (typeVal === "EXCLUDE") continue;
-            uniqueTypes.add(typeVal);
             mktTypeColumns.add(typeVal);
-
-            if (!newGroupedData[bu]) newGroupedData[bu] = {};
-            if (!newGroupedData[bu][l07]) newGroupedData[bu][l07] = {};
-            if (!newGroupedData[bu][l07][item.month]) newGroupedData[bu][l07][item.month] = {};
-
-            if (!newGroupedData[bu][l07][item.month][typeVal]) {
-              newGroupedData[bu][l07][item.month][typeVal] = 0;
-            }
-            newGroupedData[bu][l07][item.month][typeVal] += calculatedSalary;
 
             if (!mktGroupedData[bu]) mktGroupedData[bu] = {};
             if (!mktGroupedData[bu][l07]) mktGroupedData[bu][l07] = {};
@@ -1060,21 +928,8 @@ export function PivotSheet() {
       }
     }
 
-    let unspecifiedTotal = 0;
-    for (const bu in newGroupedData) {
-      for (const l07 in newGroupedData[bu]) {
-        for (const month in newGroupedData[bu][l07]) {
-          unspecifiedTotal += newGroupedData[bu][l07][month]["UNSPECIFIED"] || 0;
-        }
-      }
-    }
-    if (unspecifiedTotal === 0) {
-      uniqueTypes.delete("UNSPECIFIED");
-    }
-
     return {
-      groupedData: newGroupedData,
-      typeColumns: Array.from(uniqueTypes).sort(),
+      grossRows,
       mktGroupedData,
       mktTypeColumns: Array.from(mktTypeColumns).sort(),
       mktMonths: Array.from(mktMonths).sort(),
@@ -1083,293 +938,145 @@ export function PivotSheet() {
     };
   }, []);
 
-  const loadMasterData = useCallback(async (showToastMsg = false, restoreOriginal = false) => {
-    const cachedStr = restoreOriginal ? null : localStorage.getItem("pivot_master_processed_data");
+  const loadMasterData = useCallback(async (
+    showToastMsg = false,
+    restoreOriginal = false,
+    selectedMonth?: string,
+    refreshedMonths: readonly string[] = [],
+    uploadLogs: unknown[] = [],
+  ) => {
+    const version = ++loadVersion.current;
+    const reportingMonth = appData.globalMonth || "03.2026";
+    const grossPay = appData.Sheet1_AE?.data || [];
+    const roster = (appData.Master_Roster || []).filter(isMasterPivotRosterRow);
+    let grossRows = grossPay.filter(grossPayRowVisible);
     let cachedGroupedData: PivotGroupedData = {};
+    let legacyGroupedData: PivotGroupedData = {};
     let cachedTypeColumns: string[] = [];
+    let cachedSourceKeys: Record<string, string> | undefined;
     let resetMonths: string[] = [];
-    if (cachedStr) {
-      try {
-        const parsed = JSON.parse(cachedStr);
-        if (parsed.cacheVersion === PIVOT_CACHE_VERSION) {
-          cachedGroupedData = parsed.groupedData || {};
-          resetMonths = Array.isArray(parsed.resetMonths) ? parsed.resetMonths : [];
-          cachedTypeColumns = Array.isArray(parsed.typeColumns)
-            ? parsed.typeColumns
-            : [];
-        }
-        if (
-          !showToastMsg && resetMonths.length === 0 &&
-          parsed.cacheVersion === PIVOT_CACHE_VERSION &&
-          parsed.reportingMonth === (appData.globalMonth || "03.2026") &&
-          parsed.groupedData &&
-          Object.keys(parsed.groupedData).length > 0
-        ) {
-          const cleanCachedGrouped: PivotGroupedData = {};
-          Object.entries(parsed.groupedData || {}).forEach(([bu, l07Rows]: [string, any]) => {
-            Object.entries(l07Rows || {}).forEach(([l07, monthRows]: [string, any]) => {
-              const uL07 = String(l07).trim().toUpperCase();
-              if (
-                uL07.includes("MKT LOCAL NORTH") ||
-                uL07.startsWith("MKT LOCAL") ||
-                uL07.includes("MKT_LOCAL")
-              ) {
-                return;
-              }
-              if (!cleanCachedGrouped[bu]) cleanCachedGrouped[bu] = {};
-              cleanCachedGrouped[bu][l07] = monthRows;
-            });
-          });
-          setGroupedData(cleanCachedGrouped);
-          setTypeColumns(parsed.typeColumns || []);
-          setDiagnosticLogs(parsed.diagnosticLogs || []);
-          _setSourceInfo(parsed.sourceInfo || "Đã tải từ cache");
-          return;
-        }
-      } catch {
-        // ignore cache parse error
+    let hasProcessedGrossPay = grossPay.length > 0 || !!appData.TableOriginals?.Sheet1_AE;
+    try {
+      const cache = JSON.parse(localStorage.getItem("pivot_master_processed_data") || "null");
+      if (cache?.cacheVersion === PIVOT_CACHE_VERSION) {
+        cachedGroupedData = cache.groupedData || {};
+        cachedTypeColumns = Array.isArray(cache.typeColumns) ? cache.typeColumns : [];
+        cachedSourceKeys = cache.sourceKeys;
+        resetMonths = Array.isArray(cache.resetMonths) ? cache.resetMonths : [];
+        hasProcessedGrossPay ||= cache.hasProcessedGrossPay === true;
+      } else if (cache?.cacheVersion < PIVOT_CACHE_VERSION) {
+        legacyGroupedData = cache.groupedData || {};
       }
+    } catch {
+      // A malformed cache is rebuilt from Master.
     }
 
     setIsProcessing(true);
-
     try {
-      const processedSheet1 = (appData.Sheet1_AE?.data || []).filter((r: any) => String(r["ID Number"] || r["id_number"] || "").trim() !== "");
-      const processedRoster = (appData.Master_Roster || []).filter((row: any) => {
-        const sourceFile = String(row?._sourceFile || "").trim().toUpperCase();
-        const rowId = String(row?._rowId || "").trim().toLowerCase();
-        return sourceFile !== "MOCK_ROSTER.XLSX" && !rowId.startsWith("mock-row-");
-      });
+      let mktCache = readPivotMktTypeCache(legacyGroupedData);
+      let logs = uploadLogs;
+      const canReplaceRoster = (month: string) =>
+        restoreOriginal || resetMonths.includes(month) || !mktCache.manualMonths?.includes(month);
 
-      // Ưu tiên dữ liệu đã được bảng Master xử lý để đồng bộ nhanh và không
-      // parse lại hàng loạt file Excel trên main thread.
-      if (processedSheet1.length > 0 || processedRoster.length > 0) {
-        const baseResult = buildPivotFromAppData(
-          processedSheet1,
-          [],
-          [],
-          appData.globalMonth || "03.2026",
-        );
-        const rosterResult = buildPivotFromAppData(
-          [],
-          [],
-          processedRoster,
-          appData.globalMonth || "03.2026",
-        );
-        let mktTypeCache = readPivotMktTypeCache(
-          cachedGroupedData,
-          cachedTypeColumns,
-        );
-
-        // Chỉ thay snapshot TYPE khi Master thực sự có dữ liệu MKT Local.
-        // Nếu đợt tải Master thiếu file MKT, cache cũ được giữ nguyên.
-        if (processedRoster.length > 0) {
-          mktTypeCache = updatePivotMktTypeCache(
-            mktTypeCache,
-            rosterResult.groupedData || {},
-            rosterResult.typeColumns || [],
-            getPivotDataMonths(rosterResult.groupedData || {}).filter(month =>
-              resetMonths.length ? resetMonths.includes(month) : restoreOriginal || !mktTypeCache.manualMonths?.includes(month),
-            ),
-          );
-          writePivotMktTypeCache(mktTypeCache);
-        }
-
-        const rebuiltGroupedData = applyPivotMktTypeCache(
-          baseResult.groupedData || {},
-          mktTypeCache,
-        );
-        const restoredGroupedData = resetMonths.length
-          ? resetMonths.reduce((current, month) => replacePivotCacheMonth(current, rebuiltGroupedData, month), cachedGroupedData)
-          : rebuiltGroupedData;
-        const restoredTypeColumns = mergePivotTypeColumns(
-          resetMonths.length ? [...cachedTypeColumns, ...(baseResult.typeColumns || [])] : baseResult.typeColumns || [],
-          mktTypeCache.typeColumns,
-        );
-
-        setGroupedData(restoredGroupedData);
-        setTypeColumns(restoredTypeColumns);
-        setDiagnosticLogs([]);
-        const infoStr = `Đồng bộ từ Master (${processedSheet1.length} dòng Gross Pay, ${processedRoster.length} dòng MKT Local; đã giữ TYPE MKT đã lưu)`;
-        _setSourceInfo(infoStr);
-
-        try {
-          localStorage.setItem("pivot_master_processed_data", JSON.stringify({
-            cacheVersion: PIVOT_CACHE_VERSION,
-            groupedData: restoredGroupedData,
-            typeColumns: restoredTypeColumns,
-            diagnosticLogs: [],
-            sourceInfo: infoStr,
-            filter: selectedMonthFilter,
-            reportingMonth: appData.globalMonth || "03.2026",
-            updatedAt: Date.now(),
-          }));
-        } catch {
-          // ignore cache write error
-        }
-
-        if (showToastMsg) {
-          if (getPivotDataMonths(restoredGroupedData).includes(selectedMonthFilter)) restorePivotMonths([selectedMonthFilter]);
-          toast.success(
-            `Đã đồng bộ Pivot Master từ dữ liệu đã xử lý trong bảng Master`,
-          );
-        }
-        return;
-      }
-
-      const masterRows = appData.Ae_Global_Inputs || [];
-      const fileBuffers: { name: string; bank?: string; buffer: ArrayBuffer; month: string }[] = [];
-
-      for (const row of masterRows) {
-        const rowMonth =
-          row.month ||
-          row.fileMonth ||
-          parseMonthFromFileName(row.fileName || row.name || "", appData.globalMonth) ||
-          appData.globalMonth ||
-          "03.2026";
-
-        if (row.fileObj && row.fileObj instanceof File) {
-          try {
-            const buffer = await row.fileObj.arrayBuffer();
-            fileBuffers.push({ name: row.fileName || row.fileObj.name, bank: row.bank, buffer, month: normalizePivotMonth(rowMonth) });
-          } catch (fileErr) {
-            console.warn(`Không thể đọc file buffer cho file ${row.fileName || row.name}:`, fileErr);
-          }
-        } else if (row.buffer && row.buffer instanceof ArrayBuffer) {
-          fileBuffers.push({ name: row.fileName || row.name, bank: row.bank, buffer: row.buffer, month: normalizePivotMonth(rowMonth) });
-        }
-      }
-
-      let resGrouped: Record<string, Record<string, Record<string, Record<string, number>>>> = {};
-      let resTypes: string[] = [];
-      let restoredLogs: typeof diagnosticLogs = [];
-      let infoStr = "";
-
-      if (fileBuffers.length > 0) {
-        const res = await processFileBuffers(fileBuffers);
-        resGrouped = res?.groupedData || {};
-        resTypes = res?.typeColumns || [];
-        restoredLogs = res?.logs || [];
-        infoStr = `Đồng bộ từ ${fileBuffers.length} file Master`;
-
-        if ((res?.processedMktFiles || 0) > 0) {
-          const currentMktTypeCache = readPivotMktTypeCache(
-            cachedGroupedData,
-            cachedTypeColumns,
-          );
-          const nextMktTypeCache = updatePivotMktTypeCache(
-            currentMktTypeCache,
-            res?.mktGroupedData || {},
-            res?.mktTypeColumns || [],
-            resetMonths.length ? (res?.mktMonths || []).filter(month => resetMonths.includes(month)) : res?.mktMonths || [],
-          );
-          writePivotMktTypeCache(nextMktTypeCache);
-        }
-      }
-
-      setDiagnosticLogs(restoredLogs);
-
-      if (Object.keys(resGrouped).length === 0 && appData.Sheet1_AE?.data && appData.Sheet1_AE.data.length > 0) {
-        const filteredSheet1 = appData.Sheet1_AE.data || [];
-        const filteredRoster = appData.Master_Roster || [];
-
-        const sheet1Res = buildPivotFromAppData(
-          filteredSheet1,
-          [],
-          filteredRoster,
-          appData.globalMonth || "03.2026",
-        );
-        const sheet1Grouped = sheet1Res?.groupedData || {};
-        const sheet1Types = sheet1Res?.typeColumns || [];
-
-        // Merge Sheet1_AE pivot data with fileBuffers pivot data if both present
-        for (const bu in sheet1Grouped) {
-          if (!resGrouped[bu]) resGrouped[bu] = {};
-          for (const l07 in sheet1Grouped[bu]) {
-            if (!resGrouped[bu][l07]) resGrouped[bu][l07] = {};
-            for (const month in sheet1Grouped[bu][l07]) {
-              if (!resGrouped[bu][l07][month]) resGrouped[bu][l07][month] = {};
-              for (const col in sheet1Grouped[bu][l07][month]) {
-                const val = sheet1Grouped[bu][l07][month][col] || 0;
-                resGrouped[bu][l07][month][col] = (resGrouped[bu][l07][month][col] || 0) + val;
-              }
+      if (roster.length > 0) {
+        const next = refreshPivotRosterCache(mktCache, roster, reportingMonth, restoreOriginal ? mktCache.manualMonths : resetMonths);
+        if (next !== mktCache) writePivotMktTypeCache(next);
+        mktCache = next;
+      } else if (!hasProcessedGrossPay) {
+        // Workspaces saved before Master stored processed tables can still use their files.
+        const fileBuffers: { name: string; bank?: string; buffer: ArrayBuffer; month: string }[] = [];
+        for (const row of appData.Ae_Global_Inputs || []) {
+          const name = row.fileName || row.name || "";
+          const month = normalizePivotMonth(row.month || row.fileMonth || parseMonthFromFileName(name, reportingMonth) || reportingMonth);
+          if (row.fileObj instanceof File) {
+            try {
+              fileBuffers.push({ name: name || row.fileObj.name, bank: row.bank, buffer: await row.fileObj.arrayBuffer(), month });
+            } catch (err) {
+              console.warn(`Không thể đọc file ${name}:`, err);
             }
+          } else if (row.buffer instanceof ArrayBuffer) {
+            fileBuffers.push({ name, bank: row.bank, buffer: row.buffer, month });
           }
         }
-
-        const typeSet = new Set([...resTypes, ...sheet1Types]);
-        resTypes = Array.from(typeSet);
-        infoStr = infoStr ? `${infoStr} & Sheet1 AE` : `Đồng bộ từ dữ liệu Sheet1 AE (${filteredSheet1.length} dòng)`;
+        if (fileBuffers.length > 0 && version === loadVersion.current) {
+          const raw = await processFileBuffers(fileBuffers);
+          if (version !== loadVersion.current) return;
+          grossRows = raw.grossRows;
+          logs = [...logs, ...raw.logs];
+          const replaced = raw.mktMonths.filter(canReplaceRoster);
+          if (replaced.length > 0) {
+            mktCache = updatePivotMktTypeCache(mktCache, raw.mktGroupedData, raw.mktTypeColumns, replaced);
+            writePivotMktTypeCache(mktCache);
+          }
+        }
       }
 
-      if (Object.keys(resGrouped).length > 0) {
-        const mktTypeCache = readPivotMktTypeCache(
-          cachedGroupedData,
-          cachedTypeColumns,
-        );
-        const rebuiltGroupedData = applyPivotMktTypeCache(
-          resGrouped,
-          mktTypeCache,
-        );
-        const restoredGroupedData = resetMonths.length
-          ? resetMonths.reduce((current, month) => replacePivotCacheMonth(current, rebuiltGroupedData, month), cachedGroupedData)
-          : rebuiltGroupedData;
-        const restoredTypeColumns = mergePivotTypeColumns(
-          resetMonths.length ? [...cachedTypeColumns, ...resTypes] : resTypes,
-          mktTypeCache.typeColumns,
-        );
+      if (version !== loadVersion.current) return;
+      const rebuilt = buildPivotFromAppData(grossRows, [], [], reportingMonth, {
+        savedRoster: mktCache, reconcileToGrossPay: hasProcessedGrossPay,
+      });
+      const sourceKeys = getPivotSourceKeys(rebuilt.groupedData);
+      const restored = reuseUnchangedPivotMonths(
+        rebuilt.groupedData, sourceKeys, cachedGroupedData,
+        restoreOriginal ? undefined : cachedSourceKeys,
+        [...resetMonths, ...refreshedMonths, ...(showToastMsg && selectedMonth ? [selectedMonth] : [])],
+      );
+      const restoredTypes = mergePivotTypeColumns(
+        rebuilt.typeColumns,
+        restored === rebuilt.groupedData ? [] : cachedTypeColumns,
+      );
+      const info = `Đồng bộ từ Master (${grossRows.length} dòng Gross Pay, ${roster.length} dòng MKT Local)`;
+      loadedSource.current = { sourceKeys, hasProcessedGrossPay };
+      setGroupedData(restored);
+      setTypeColumns(restoredTypes);
+      setDiagnosticLogs(logs);
+      _setSourceInfo(info);
+      try {
+        localStorage.setItem("pivot_master_processed_data", JSON.stringify({
+          cacheVersion: PIVOT_CACHE_VERSION,
+          groupedData: restored,
+          typeColumns: restoredTypes,
+          diagnosticLogs: logs,
+          sourceInfo: info,
+          sourceKeys,
+          hasProcessedGrossPay,
+          reportingMonth,
+          updatedAt: Date.now(),
+        }));
+      } catch {
+        // The current Pivot stays usable when browser storage is full.
+      }
 
-        setGroupedData(restoredGroupedData);
-        setTypeColumns(restoredTypeColumns);
-        _setSourceInfo(infoStr);
-
-        try {
-          localStorage.setItem("pivot_master_processed_data", JSON.stringify({
-            cacheVersion: PIVOT_CACHE_VERSION,
-            groupedData: restoredGroupedData,
-            typeColumns: restoredTypeColumns,
-            diagnosticLogs: restoredLogs,
-            sourceInfo: infoStr,
-            filter: selectedMonthFilter,
-            reportingMonth: appData.globalMonth || "03.2026",
-            updatedAt: Date.now()
-          }));
-        } catch {
-          // ignore
-        }
-
-        if (showToastMsg) {
-          if (getPivotDataMonths(restoredGroupedData).includes(selectedMonthFilter)) restorePivotMonths([selectedMonthFilter]);
-          toast.success("Đã đồng bộ lại dữ liệu Pivot Master từ bảng Setting Master");
-        }
-      } else {
-        if (showToastMsg) {
-          toast.info(
-            "Chưa có dữ liệu Master đã xử lý. Đang mở bảng Setting Master.",
-          );
+      if (showToastMsg) {
+        const months = getPivotDataMonths(rebuilt.groupedData);
+        if (months.length > 0) {
+          if (selectedMonth && months.includes(selectedMonth)) restorePivotMonths([selectedMonth]);
+          toast.success("Đã đồng bộ Pivot Master từ dữ liệu Master");
+        } else {
+          toast.info("Chưa có dữ liệu Master đã xử lý. Đang mở bảng Setting Master.");
           window.dispatchEvent(new Event("master-ae-request-upload"));
         }
       }
     } catch (err) {
       console.error("Error loading master data:", err);
-      if (showToastMsg) {
-        toast.error("Lỗi khi xử lý dữ liệu từ bảng Master");
-      }
+      if (showToastMsg) toast.error("Lỗi khi xử lý dữ liệu từ bảng Master");
     } finally {
-      setIsProcessing(false);
+      if (version === loadVersion.current) setIsProcessing(false);
     }
   }, [
     appData.Ae_Global_Inputs,
     appData.globalMonth,
     appData.Sheet1_AE?.data,
     appData.Master_Roster,
+    appData.TableOriginals?.Sheet1_AE,
     processFileBuffers,
     restorePivotMonths,
-    selectedMonthFilter,
   ]);
 
+  const latestMasterLoader = useRef(loadMasterData);
   useEffect(() => {
-    if (!isAppDataLoading) void loadMasterData(false);
+    latestMasterLoader.current = loadMasterData;
+    if (!isAppDataLoading) void loadMasterData();
   }, [isAppDataLoading, loadMasterData]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1399,52 +1106,15 @@ export function PivotSheet() {
         return;
       }
 
-      const currentMktTypeCache = readPivotMktTypeCache(
-        safeGroupedData,
-        safeTypeColumns,
-      );
       const nextMktTypeCache = updatePivotMktTypeCache(
-        currentMktTypeCache,
-        res?.mktGroupedData || {},
-        res?.mktTypeColumns || [],
+        readPivotMktTypeCache(),
+        res.mktGroupedData,
+        res.mktTypeColumns,
         res.mktMonths,
         true,
       );
       writePivotMktTypeCache(nextMktTypeCache);
-
-      // Áp dụng snapshot TYPE bằng phép thay thế có chọn lọc. Các cột không
-      // thuộc MKT Local North không bị xóa, cộng thêm hay thay đổi giá trị.
-      const mergedGroupedData = applyPivotMktTypeCache(
-        groupedData,
-        nextMktTypeCache,
-        res.mktMonths,
-      );
-      const mergedTypeColumns = mergePivotTypeColumns(
-        safeTypeColumns,
-        nextMktTypeCache.typeColumns,
-      );
-      const mergedLogs = [...diagnosticLogs, ...(res?.logs || [])];
-
-      setGroupedData(mergedGroupedData);
-      setTypeColumns(mergedTypeColumns);
-      setDiagnosticLogs(mergedLogs);
-      const infoStr = `Đã cập nhật ${res.processedMktFiles} file MKT Local (${nextMktTypeCache.typeColumns.length} cột TYPE); giữ nguyên các cột khác`;
-      _setSourceInfo(infoStr);
-
-      try {
-        localStorage.setItem("pivot_master_processed_data", JSON.stringify({
-          cacheVersion: PIVOT_CACHE_VERSION,
-          groupedData: mergedGroupedData,
-          typeColumns: mergedTypeColumns,
-          diagnosticLogs: mergedLogs,
-          sourceInfo: infoStr,
-          filter: selectedMonthFilter,
-          reportingMonth: appData.globalMonth || "03.2026",
-          updatedAt: Date.now()
-        }));
-      } catch {
-        // ignore cache write error
-      }
+      await latestMasterLoader.current(false, false, undefined, res.mktMonths, res.logs);
       restorePivotMonths(res.mktMonths);
       toast.success(
         `Đã cập nhật ${res.processedMktFiles} file MKT Local; ${nextMktTypeCache.typeColumns.length} cột TYPE đã được ghi nhớ, các cột khác giữ nguyên`,
@@ -2211,14 +1881,14 @@ export function PivotSheet() {
                   </div>
 
                   {/* ACTION BUTTONS SECTION */}
-                  <TableRestoreButton placement="plain" onRestore={() => { setIsSettingsOpen(false); setEditingCell(null); void loadMasterData(true, true); }} />
+                  <TableRestoreButton placement="plain" onRestore={() => { setIsSettingsOpen(false); setEditingCell(null); void loadMasterData(true, true, selectedMonthFilter); }} />
                   <div className="flex flex-col gap-1.5">
                     <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Thao tác dữ liệu</span>
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
                         onClick={() => {
                           setIsSettingsOpen(false);
-                          loadMasterData(true);
+                          void loadMasterData(true, false, selectedMonthFilter);
                         }}
                         disabled={isProcessing}
                         className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 bg-slate-50 border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-medium rounded-lg transition-all disabled:opacity-50 cursor-pointer"

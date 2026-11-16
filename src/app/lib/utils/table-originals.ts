@@ -72,9 +72,7 @@ export function restoreTableOriginals(data: AppData, fields: readonly OriginalFi
   return restored;
 }
 
-export function grossPayRowVisible(row: Record<string, unknown>): boolean {
-  return row._isNew === true || String(row['ID Number'] || row.id_number || '').trim() !== '';
-}
+export { grossPayRowVisible } from './gross-pay';
 
 export function sourceRowIndex(rows: Record<string, unknown>[], row: Record<string, unknown> | undefined): number {
   if (!row) return -1;

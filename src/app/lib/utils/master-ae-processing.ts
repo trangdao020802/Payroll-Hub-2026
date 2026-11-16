@@ -4,9 +4,9 @@ import type { AppData } from "../../types";
 import type { OriginalField } from "./table-originals";
 import type { MasterWorkbookPayload } from "../../workers/masterImport.worker";
 import {
-  applyPivotMktTypeCache, buildPivotFromAppData, getMasterRosterMonth, normalizePivotMonth,
-  readPivotMktTypeCache, PIVOT_CACHE_VERSION, updatePivotMktTypeCache,
-  writePivotMktTypeCache,
+  buildPivotFromAppData, getMasterRosterMonth, getPivotSourceKeys, normalizePivotMonth,
+  readPivotMktTypeCache, PIVOT_CACHE_VERSION, reuseUnchangedPivotMonths, updatePivotMktTypeCache,
+  writePivotMktTypeCache, type PivotGroupedData,
 } from "./pivot-utils";
 import {
   parseMoneyToNumber, isMoneyColumn, removeVietnameseTones,
@@ -20,7 +20,7 @@ import { parsePayrollMonth } from "./hold-carryover";
 import { applyMasterSourceRefresh, matchesMasterSource, type MasterSourceScope } from "./master-source-refresh";
 import { resolveDeductionsSheetSource } from "./deductions-sheet-source";
 import { hasRequiredDeductionsFields } from "./deductions-row-validation";
-import { resolveGrossPayTotal } from "./gross-pay";
+import { grossPayRowVisible, resolveGrossPayTotal } from "./gross-pay";
 import {
   mapL07, getCenterInfoByAECode,
   resolveMultiOrSingleAE,
@@ -1493,6 +1493,22 @@ export async function processMasterAEData(
         .map(source => source.month),
     );
 
+    const mergeGrossPay = (data: AppData) => {
+      const existing = (data.Sheet1_AE?.data || []).filter(row =>
+        !grossSources.some(source => matchesMasterSource(row, source)));
+      const byKey = new Map<string, Record<string, unknown>>();
+      for (const row of [...existing, ...verifiedSheet1Data]) {
+        if (!row) continue;
+        const id = String(row["ID Number"] || "").trim().toUpperCase();
+        const name = String(row["Full name"] || "").trim().toUpperCase();
+        const l07 = String(row.L07 || "").trim().toUpperCase();
+        const month = normalizeMonth(row["Tháng báo cáo"] || row._fileMonth || data.globalMonth || "03.2026");
+        const amount = Math.round(parseMoneyToNumber(row["TOTAL PAYMENT"] || 0));
+        byKey.set(`${id}|${name}|${l07}|${row.Business || row.BU || ""}|${month}|${amount}`, row);
+      }
+      return [...byKey.values()];
+    };
+
     updateAppData((prev) => {
       const currentMonth = prev.globalMonth || "03.2026";
       const uploadTime = new Date().toISOString();
@@ -1506,38 +1522,7 @@ export async function processMasterAEData(
         return row;
       });
 
-      const existingSheet1 = (prev.Sheet1_AE?.data || []).filter(row =>
-        !grossSources.some(source => matchesMasterSource(row, source)));
-
-      const sheet1Map = new Map<string, any>();
-
-      const getSheet1Key = (r: any) => {
-        if (!r) return "";
-        const id = String(r["ID Number"] || "").trim().toUpperCase();
-        const fname = String(r["Full name"] || "").trim().toUpperCase();
-        const l07 = String(r["L07"] || "").trim().toUpperCase();
-        const m = normalizeMonth(r["Tháng báo cáo"] || r["_fileMonth"] || currentMonth);
-        const tp = Math.round(parseMoneyToNumber(r["TOTAL PAYMENT"] || 0));
-        return `${id}|${fname}|${l07}|${r.Business || r.BU || ""}|${m}|${tp}`;
-      };
-
-      existingSheet1.forEach((row) => {
-        if (!row) return;
-        const k = getSheet1Key(row);
-        if (k) sheet1Map.set(k, row);
-      });
-
-      verifiedSheet1Data.forEach((row) => {
-        if (!row) return;
-        const k = getSheet1Key(row);
-        if (k) sheet1Map.set(k, row);
-      });
-
-      const mergedSheet1Data = Array.from(sheet1Map.values());
-      mergedSheet1Data.forEach((row, idx) => {
-        row["No."] = idx + 1;
-        row["No"] = idx + 1;
-      });
+      const mergedSheet1Data = mergeGrossPay(prev).map((row, index) => ({ ...row, "No.": index + 1, No: index + 1 }));
 
       // Bank North is also month-scoped source data for Batch Payment.
       // Preserve untouched months exactly like Gross Pay instead of replacing
@@ -1654,24 +1639,21 @@ export async function processMasterAEData(
     // Đồng bộ dữ liệu Pivot Master
     try {
       const rosterRowsForPivot = replaceRoster(appData);
-      const basePivotResult = buildPivotFromAppData(
-        [
-          ...(appData.Sheet1_AE?.data || []).filter(row => !grossSources.some(source => matchesMasterSource(row, source))),
-          ...verifiedSheet1Data,
-        ],
-        [],
-        [],
-        appData.globalMonth || "03.2026",
-      );
+      const grossRowsForPivot = mergeGrossPay(appData).filter(grossPayRowVisible);
+      const reportingMonth = appData.globalMonth || "03.2026";
       const rosterPivotResult = buildPivotFromAppData(
         [],
         [],
         rosterRowsForPivot,
-        appData.globalMonth || "03.2026",
+        reportingMonth,
       );
 
-      let cachedPivotGroupedData = {};
+      let cachedPivotGroupedData: PivotGroupedData = {};
       let cachedPivotTypeColumns: string[] = [];
+      let cachedSourceKeys: Record<string, string> | undefined;
+      let pendingResetMonths: string[] = [];
+      let legacyPivotData: PivotGroupedData = {};
+      let hasProcessedGrossPay = grossRowsForPivot.length > 0 || !!appData.TableOriginals?.Sheet1_AE || grossSources.length > 0;
       try {
         const rawPivotCache = localStorage.getItem(
           "pivot_master_processed_data",
@@ -1685,16 +1667,18 @@ export async function processMasterAEData(
             )
               ? parsedPivotCache.typeColumns
               : [];
+            cachedSourceKeys = parsedPivotCache.sourceKeys;
+            hasProcessedGrossPay ||= parsedPivotCache.hasProcessedGrossPay === true;
+            pendingResetMonths = Array.isArray(parsedPivotCache.resetMonths) ? parsedPivotCache.resetMonths : [];
+          } else if (parsedPivotCache.cacheVersion < PIVOT_CACHE_VERSION) {
+            legacyPivotData = parsedPivotCache.groupedData || {};
           }
         }
       } catch {
         // Nếu cache tổng bị lỗi, cache TYPE riêng vẫn tiếp tục được sử dụng.
       }
 
-      let mktTypeCache = readPivotMktTypeCache(
-        cachedPivotGroupedData,
-        cachedPivotTypeColumns,
-      );
+      let mktTypeCache = readPivotMktTypeCache(legacyPivotData);
       const monthsToUpdate = [...rosterSourceByMonth.values()]
         .filter(source => source.replacementRequested || !mktTypeCache.manualMonths?.includes(source.month))
         .map(source => source.month);
@@ -1708,42 +1692,31 @@ export async function processMasterAEData(
         writePivotMktTypeCache(mktTypeCache);
       }
 
-      const pivotGroupedData = applyPivotMktTypeCache(
-        basePivotResult.groupedData || {},
-        mktTypeCache,
+      const pivotResult = buildPivotFromAppData(grossRowsForPivot, [], [], reportingMonth, {
+        savedRoster: mktTypeCache, reconcileToGrossPay: hasProcessedGrossPay,
+      });
+      const sourceKeys = getPivotSourceKeys(pivotResult.groupedData);
+      const pivotGroupedData = reuseUnchangedPivotMonths(
+        pivotResult.groupedData, sourceKeys, cachedPivotGroupedData, cachedSourceKeys,
+        [...refreshedPivotMonths, ...pendingResetMonths],
       );
       const pivotTypeColumns = Array.from(
         new Set([
-          ...(basePivotResult.typeColumns || []),
-          ...mktTypeCache.typeColumns,
+          ...pivotResult.typeColumns,
+          ...cachedPivotTypeColumns,
         ]),
       );
-      const pivotResult = {
+      localStorage.setItem("pivot_master_processed_data", JSON.stringify({
+        cacheVersion: PIVOT_CACHE_VERSION,
         groupedData: pivotGroupedData,
         typeColumns: pivotTypeColumns,
-        logs: [],
+        diagnosticLogs: [],
+        sourceKeys,
         sourceInfo: `Đồng bộ từ ${verifiedSheet1Data.length} dòng Gross Pay và ${rosterRowsForPivot.length} dòng Roster; giữ TYPE MKT đã lưu khi thiếu file`,
-      };
-
-      if (pivotResult && pivotResult.groupedData) {
-        localStorage.setItem("pivot_master_processed_data", JSON.stringify({
-          cacheVersion: PIVOT_CACHE_VERSION,
-          groupedData: pivotResult.groupedData,
-          typeColumns: pivotResult.typeColumns,
-          diagnosticLogs: pivotResult.logs || [],
-          sourceInfo: pivotResult.sourceInfo,
-          reportingMonth: appData.globalMonth || "03.2026",
-          updatedAt: Date.now()
-        }));
-        window.dispatchEvent(new CustomEvent("pivot-data-updated", {
-          detail: {
-            groupedData: pivotResult.groupedData,
-            typeColumns: pivotResult.typeColumns,
-            diagnosticLogs: pivotResult.logs || [],
-            sourceInfo: pivotResult.sourceInfo
-          }
-        }));
-      }
+        hasProcessedGrossPay,
+        reportingMonth,
+        updatedAt: Date.now(),
+      }));
     } catch (pivotErr) {
       console.error("Error creating pivot master data:", pivotErr);
     }

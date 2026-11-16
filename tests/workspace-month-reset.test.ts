@@ -3,7 +3,7 @@ import test from 'node:test';
 import { INITIAL_APP_DATA } from '../src/app/constants/initial-data';
 import type { AppData, TableData } from '../src/app/types';
 import { grossPayTotalsByMonth } from '../src/app/lib/utils/gross-pay';
-import { replacePivotCacheMonth } from '../src/app/lib/utils/pivot-utils';
+import { getPivotSourceKeys, reuseUnchangedPivotMonths } from '../src/app/lib/utils/pivot-utils';
 import { restoreWorkspaceMonth } from '../src/app/lib/utils/workspace-month-reset';
 
 const month = '09.2026';
@@ -85,5 +85,7 @@ test('global Reset keeps working Batch Payment when its only baseline belongs to
 test('rebuilding one Pivot Master month preserves manual edits in other months', () => {
   const cached = {AHN: {HN01: {[otherMonth]: {LXO: 800}, [month]: {LXO: 999}}}};
   const rebuilt = {AHN: {HN01: {[otherMonth]: {LXO: 700}, [month]: {LXO: 1000}}}};
-  assert.deepEqual(replacePivotCacheMonth(cached, rebuilt, month), {AHN: {HN01: {[otherMonth]: {LXO: 800}, [month]: {LXO: 1000}}}});
+  const sourceKeys = getPivotSourceKeys(rebuilt);
+  assert.deepEqual(reuseUnchangedPivotMonths(rebuilt, sourceKeys, cached, sourceKeys, [month]),
+    {AHN: {HN01: {[otherMonth]: {LXO: 800}, [month]: {LXO: 1000}}}});
 });

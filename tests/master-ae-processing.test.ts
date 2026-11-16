@@ -164,7 +164,7 @@ test("Master import retains salary totals, complete Deductions and Pivot cache a
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
     ["ID Number", "Full name", "Center", "CHARGE TO LXO", "TOTAL PAYMENT"],
-    ["001090627040", "Nguyen Van A", "Ocean Park", 120000, 120000],
+    ["001090627040", "Nguyen Van A", "Ocean Park", 120000, 140000],
   ]), "Sheet 1");
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
     ["ID Number", "Full name", "Center", "TOTAL PAYMENT", "Note"],
@@ -180,7 +180,7 @@ test("Master import retains salary totals, complete Deductions and Pivot cache a
   assert.equal(harness.completions(), 1);
   assert.equal(data.Ae_Global_Inputs[0].status, "Success");
   assert.equal(data.Sheet1_AE.data.length, 1);
-  assert.equal(data.Sheet1_AE.data[0]["TOTAL PAYMENT"], 120000);
+  assert.equal(data.Sheet1_AE.data[0]["TOTAL PAYMENT"], 140000);
   assert.deepEqual(data.TableOriginals?.Sheet1_AE, data.Sheet1_AE);
   assert.equal(data.Sheet1_AE.data[0].L07, "HN0027.OPK");
   assert.equal(data.Hold_AE.data.length, 1);
@@ -189,7 +189,7 @@ test("Master import retains salary totals, complete Deductions and Pivot cache a
   assert.equal(data.Hold_AE.data[0]["Tháng báo cáo"], "08.2026");
   const cache = JSON.parse(harness.storage.get("pivot_master_processed_data") || "null");
   assert.equal(cache.reportingMonth, "08.2026");
-  assert.equal(cache.groupedData.AHN["HN0027.OPK"]["08.2026"].LXO, 120000);
+  assert.deepEqual(cache.groupedData.AHN["HN0027.OPK"]["08.2026"], { LXO: 120000, "CHÊNH LỆCH GROSS PAY": 20000 });
   assert.deepEqual(cache.diagnosticLogs, []);
   assert.equal(harness.context.preparedMasterFiles.size, 0);
 });

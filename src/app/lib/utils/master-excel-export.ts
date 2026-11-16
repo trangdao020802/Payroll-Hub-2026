@@ -22,7 +22,8 @@ import {
   prepareTransactionBankExportRows,
   type WorkbookExportDefinition,
 } from "./excel-export";
-import { buildPivotFromAppData, getPivotSourceLabels, omitPivotMonths } from "./pivot-utils";
+import { buildPivotFromAppData, getPivotDataMonths, getPivotSourceLabels, omitPivotMonths, readPivotMktTypeCache, refreshPivotRosterCache } from "./pivot-utils";
+import { grossPayRowAmount, grossPayRowVisible, grossPayTableMonth } from "./gross-pay";
 import {
   canonicalTransactionHeaders,
   withCanonicalTransactionDocumentId,
@@ -403,14 +404,18 @@ const buildPivotRows = (
   rosterRows: DataRow[],
   reportingMonth: string,
   clearedMonths: readonly string[],
+  hasProcessedGrossPay: boolean,
 ) => {
+  const savedRoster = refreshPivotRosterCache(readPivotMktTypeCache(), rosterRows, reportingMonth);
   const result = buildPivotFromAppData(
     grossRows,
     [],
-    rosterRows,
+    [],
     reportingMonth,
+    { savedRoster, reconcileToGrossPay: hasProcessedGrossPay },
   );
-  const groupedData = omitPivotMonths(result.groupedData, clearedMonths);
+  const otherMonths = getPivotDataMonths(result.groupedData).filter(month => month !== reportingMonth);
+  const groupedData = omitPivotMonths(result.groupedData, [...clearedMonths, ...otherMonths]);
   const typeColumns = result.typeColumns || [];
   const rows: DataRow[] = [];
   const grandTotals = Object.fromEntries(typeColumns.map((type) => [type, 0]));
@@ -481,9 +486,11 @@ export function createMasterExportDefinition(
   appData: AppData,
 ): WorkbookExportDefinition {
   const reportingMonth = normalizeMonth(appData.globalMonth || "03.2026");
-  const grossRows = (appData.Sheet1_AE?.data || []).filter(
-    (row) => rowId(row) && matchesReportingMonth(row, reportingMonth),
+  const allGrossPay = appData.Sheet1_AE?.data || [];
+  const grossRows = allGrossPay.filter(
+    (row) => grossPayRowVisible(row) && grossPayTableMonth(row, reportingMonth) === reportingMonth,
   );
+  const grossPayTotal = grossRows.reduce((sum, row) => sum + (grossPayRowAmount(row) ?? 0), 0);
   const allValidDeductions = (appData.Hold_AE?.data || []).filter(
     hasRequiredDeductionsFields,
   );
@@ -523,13 +530,10 @@ export function createMasterExportDefinition(
   );
   const pivot = buildPivotRows(
     grossRows,
-    (appData.Master_Roster || []).filter((row: DataRow) => {
-      const source = String(row?._sourceFile || "").toUpperCase();
-      const id = String(row?._rowId || "").toLowerCase();
-      return source !== "MOCK_ROSTER.XLSX" && !id.startsWith("mock-row-");
-    }),
+    appData.Master_Roster || [],
     reportingMonth,
     appData.PivotMasterClearedMonths || [],
+    allGrossPay.length > 0 || !!appData.TableOriginals?.Sheet1_AE,
   );
 
   const dateStamp = new Date().toISOString().slice(0, 10);
@@ -550,7 +554,7 @@ export function createMasterExportDefinition(
               cards: [
                 { label: "Reporting Month", value: reportingMonth },
                 { label: "Employees", value: grossRows.length },
-                { label: "Total Gross Pay", value: sumRows(grossRows) },
+                { label: "Total Gross Pay", value: grossPayTotal },
               ],
             },
           },
