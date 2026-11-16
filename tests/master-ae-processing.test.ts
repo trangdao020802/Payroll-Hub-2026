@@ -343,3 +343,57 @@ test("Pivot Master replaces a month's Roster by source, including renamed upload
   await processMasterAEData(harness.context);
   assert.equal(pivot()["08.2026"], undefined);
 });
+
+test("the Final MKT HN charge is split by all Roster activities into the four receiving L07s", async (t) => {
+  const month = "10.2026";
+  const final = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(final, XLSX.utils.aoa_to_sheet([
+    ["ID Number", "Full name", "Charge Other", "TOTAL PAYMENT", "CENTER"],
+    [anna, "Employee A", 2140000, 2140000, "MKT HN"],
+  ]), "Sheet 1");
+  const finalFile = new File([XLSX.write(final, {bookType: "xlsx", type: "array"})], "NORTH FINAL 10.2026.xlsx");
+
+  const mkt = XLSX.utils.book_new();
+  const task = (type: string, amount: number, center: string, duration: string) =>
+    [Number(anna), "Employee A", type, amount, center, duration, "Activity"];
+  const roster = [
+    ["ID", "Full Name", "Type", "Amount", "Charge to Center", "Duration", "Notes"],
+    task("LPAR01", 100000, "Dong Anh", "04:00"),
+    task("LPAR01", 60000, "Dong Anh", "03:00"),
+    task("LDEM01", 60000, "Dong Anh", "03:00"),
+    task("LDEC01", 60000, "Dong Anh", "03:00"),
+    task("LPAR01", 40000, "Dong Anh", "02:00"),
+    task("LPAR01", 40000, "Dong Anh", "02:00"),
+    task("LDEC01", 40000, "Dong Anh", "02:00"),
+    task("LDEC01", 60000, "Lac Long Quan", "03:00"),
+    ...Array.from({length: 18}, () => task("MOTH01", 80000, "NTW", "04:00")),
+    task("MOTH01", 60000, "NTW", "03:00"),
+    task("LPAR01", 120000, "Ngoai Giao Doan", "06:00"),
+    task("LPAR01", 60000, "Ngoai Giao Doan", "03:00"),
+  ];
+  XLSX.utils.book_append_sheet(mkt, XLSX.utils.aoa_to_sheet(roster.slice(0, 2)), "Q_Roster");
+  XLSX.utils.book_append_sheet(mkt, XLSX.utils.aoa_to_sheet(roster), "Roster");
+  const mktFile = new File([XLSX.write(mkt, {bookType: "xlsx", type: "array"})], "MKT LOCAL NORTH 10.2026.xlsx");
+  const harness = importHarness(t, finalFile);
+  const data = harness.data();
+  data.globalMonth = month;
+  data.Ae_Global_Inputs[0].month = month;
+  data.Ae_Global_Inputs.push({ id: "mkt-roster", name: mktFile.name, fileObj: mktFile, status: "ready", month, bank: "MKT LOCAL NORTH" });
+  await processMasterAEData(harness.context);
+
+  const gross = harness.data().Sheet1_AE.data;
+  assert.equal(gross.length, 1);
+  assert.equal(gross[0]["CHARGE TO OTHER"], 2140000);
+  assert.equal(gross[0]["TOTAL PAYMENT"], 2140000);
+  assert.equal(harness.data().Master_Roster.length, roster.length - 1);
+  const cache = JSON.parse(harness.storage.get("pivot_master_processed_data") || "null");
+  const centers = cache.groupedData.AHN;
+  assert.deepEqual(Object.keys(centers).sort(), ["HN0021.NGD", "HN0032.LLQ", "HN0033.DAH", "NTW"]);
+  assert.equal(centers["HN0033.DAH"][month].LPAR01, 240000);
+  assert.equal(centers["HN0033.DAH"][month].LDEC01, 100000);
+  assert.equal(centers["HN0033.DAH"][month].LDEM01, 60000);
+  assert.equal(centers["HN0032.LLQ"][month].LDEC01, 60000);
+  assert.equal(centers["HN0021.NGD"][month].LPAR01, 180000);
+  assert.equal(centers.NTW[month].MOTH01, 1500000);
+  assert.equal(Object.values(centers).reduce((sum, periods) => sum + getPivotRowTotal((periods as Record<string, Record<string, number>>)[month]), 0), 2140000);
+});

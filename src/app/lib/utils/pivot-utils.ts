@@ -5,27 +5,43 @@ import {
   resolveSummerBonusCenterL07,
 } from "./center-utils";
 import { parsePayrollMonth } from "./hold-carryover";
-import { parseDurationToHours } from "../schemas/excel-schema";
 import { normalizeGrossPaySpecialCenter, resolveMasterSpecialCenter } from "./master-special-centers";
 import { parseMoneyToNumber } from "./data-utils";
 import { grossPayRowAmount, grossPayRowVisible, grossPayTableMonth, normalizeGrossPayBusiness } from "./gross-pay";
+import { isMktLocalPool, mktEmployeeId, mktRosterAmount } from "./master-mkt-roster";
 
-export const PIVOT_CACHE_VERSION = 15;
+export const PIVOT_CACHE_VERSION = 16;
 export const PIVOT_MKT_TYPE_CACHE_KEY = "pivot_master_mkt_type_data";
 export const PIVOT_MKT_TYPE_CACHE_VERSION = 2;
 export const PIVOT_SOURCE_MARKER_PREFIX = "__PIVOT_SOURCE__";
 export const ZHN_SHARED_L07 = "ZHN0000.GY";
-const GROSS_PAY_TOTAL = "__PIVOT_GROSS_PAY_TOTAL__";
+export const MKT_ROSTER_CODES = ["LDEC01", "LDEM01", "LPAR01", "LRET01", "MOTH01"];
+const PIVOT_ROW_TOTAL = "__PIVOT_ROW_TOTAL__";
 const STANDARD_GROSS_TYPES = new Set([
   "LXO", "EC", "PT-DEMO", "OTHER", "RENEWAL PROJECTS", "DISCOVERY CAMP",
   "SUMMER OUTING", "SUMMER INSTRUCTORS", "EXTRA SUMMER INSTRUCTORS", "EXTRA INSTRUCTORS",
-  "EXCLUDE", "UNSPECIFIED", "CHÊNH LỆCH GROSS PAY", "CHÊNH LỆCH PHÂN BỔ MKT", GROSS_PAY_TOTAL,
+  "EXCLUDE", "UNSPECIFIED", "CHÊNH LỆCH GROSS PAY", "CHÊNH LỆCH PHÂN BỔ MKT", "__PIVOT_GROSS_PAY_TOTAL__", PIVOT_ROW_TOTAL,
 ]);
 
 export type PivotGroupedData = Record<
   string,
   Record<string, Record<string, Record<string, number>>>
 >;
+
+interface PivotRosterAllocation {
+  employeeId: string;
+  bu: string;
+  l07: string;
+  type: string;
+  amount: number;
+}
+
+export interface PivotMktReconciliation {
+  grossPay: number;
+  roster: number;
+  pendingGrossPay: number;
+  mismatchedEmployees: number;
+}
 
 export interface PivotMktTypeCache {
   cacheVersion: number;
@@ -34,6 +50,7 @@ export interface PivotMktTypeCache {
   months: string[];
   updatedAt: number;
   manualMonths?: string[];
+  allocationsByMonth?: Record<string, PivotRosterAllocation[]>;
 }
 
 export function normalizePivotL07(l07Raw: string): string {
@@ -81,7 +98,7 @@ export function getPivotSourceLabels(values: Record<string, number> = {}): strin
 }
 
 export function getPivotRowTotal(values: Record<string, number>): number {
-  return values[GROSS_PAY_TOTAL] ?? Object.entries(values).reduce((sum, [type, amount]) =>
+  return values[PIVOT_ROW_TOTAL] ?? Object.entries(values).reduce((sum, [type, amount]) =>
     type.startsWith(PIVOT_SOURCE_MARKER_PREFIX) ? sum : sum + Number(amount || 0), 0);
 }
 
@@ -362,10 +379,16 @@ export function updatePivotMktTypeCache(
   incomingTypeColumns: string[],
   affectedMonths: string[],
   manualUpload = false,
+  incomingAllocations: Record<string, PivotRosterAllocation[]> = {},
 ): PivotMktTypeCache {
   const monthsToReplace = new Set(affectedMonths.map(normalizePivotMonth).filter(Boolean));
   if (monthsToReplace.size === 0) return currentCache;
   const groupedData = omitPivotMonths(currentCache.groupedData, [...monthsToReplace]);
+  const allocationsByMonth = { ...currentCache.allocationsByMonth };
+  for (const month of monthsToReplace) {
+    delete allocationsByMonth[month];
+    if (incomingAllocations[month]) allocationsByMonth[month] = incomingAllocations[month];
+  }
 
   // CHỈ quản lý các cột TYPE của MKT Roster. Tuyệt đối không bao gồm LXO hay các cột Gross Pay khác!
   const managedTypes = new Set(
@@ -411,6 +434,7 @@ export function updatePivotMktTypeCache(
       new Set([...(currentCache?.months || []), ...monthsToReplace]),
     ).sort(),
     updatedAt: Date.now(),
+    allocationsByMonth,
     manualMonths: [
       ...(currentCache.manualMonths || []).filter(month => !monthsToReplace.has(normalizePivotMonth(month))),
       ...(manualUpload ? monthsToReplace : []),
@@ -571,20 +595,92 @@ const STANDARD_GROSS_PAY_CHARGES: { key: string; type: string }[] = [
   { key: "BONUS", type: "EXTRA SUMMER INSTRUCTORS" },
 ];
 
+function rosterAllocationsByMonth(rows: Record<string, unknown>[], reportingMonth: string) {
+  const months: Record<string, Map<string, PivotRosterAllocation>> = {};
+  for (const row of latestPivotRosterRows(rows.filter(isMasterPivotRosterRow), reportingMonth)) {
+    const source = String(row.center || row.Center || row.maAE || row.L07 || row.l07 || "").trim();
+    const classCenter = isMktLocalPool(source) ? row.class || row.Class || row.classCode : undefined;
+    const center = String(row.chargeToCenterCode || row.chargeToCenterMkt || row["Charge To Center MKT"] ||
+      row["Charge to Center MKT"] || row["CHARGE TO CENTER MKT"] || row["Charge to Center"] ||
+      row["Charge To Center"] || row["CHARGE TO CENTER"] || classCenter || row.Center || "").trim();
+    const target = resolveMktRosterCenter(center);
+    const l07 = String(target.l07 || row.l07 || row.L07 || "").trim();
+    if (!l07 || l07.toUpperCase() === "UNKNOWN" || isMktLocalPool(l07)) continue;
+
+    const rawType = row.type || row.Type || row.TYPE || row.taskType || row["LOẠI"] || row["Phân loại"] || row["Nghiệp vụ"] || "MKT LOCAL";
+    const code = formatPivotTypeHeader(String(rawType));
+    const type = ["LXO", "EC", "PT-DEMO", "OTHER"].includes(code) ? "MKT LOCAL" : code;
+    if (!isMktRosterTypeColumn(type)) continue;
+    const amount = mktRosterAmount(row);
+    if (!Number.isFinite(amount)) continue;
+
+    const business = String(target.business || row.bu || row.Business || row.business || getBusinessFromL07(l07));
+    const bu = resolveMasterSpecialCenter(l07, business)?.business || normalizeGrossPayBusiness(business);
+    const month = getMasterRosterMonth(row, reportingMonth);
+    const employeeId = mktEmployeeId(row);
+    const allocations = months[month] ??= new Map();
+    const key = JSON.stringify([employeeId, bu, l07, type]);
+    const entry = allocations.get(key) ?? { employeeId, bu, l07, type, amount: 0 };
+    entry.amount += amount;
+    allocations.set(key, entry);
+  }
+  return Object.fromEntries(Object.entries(months).map(([month, allocations]) => [month, [...allocations.values()]]));
+}
+
 export function buildPivotFromAppData(
   sheet1Rows: Record<string, unknown>[] = [],
   _holdRows: Record<string, unknown>[] = [],
   rosterRows: Record<string, unknown>[] = [],
   reportingMonth?: string,
-  { savedRoster, reconcileToGrossPay = false }: { savedRoster?: PivotMktTypeCache; reconcileToGrossPay?: boolean } = {},
+  { savedRoster }: { savedRoster?: PivotMktTypeCache } = {},
 ) {
   void _holdRows;
   const newGroupedData: PivotGroupedData = {};
   const uniqueTypes = new Set<string>();
   const activeReportingMonth = normalizePivotMonth(reportingMonth || "03.2026");
-  const grossPayMonths = new Set<string>();
-  const isLocalMktPool = (l07: string) => /^(MKT$|MKT[\s_-]+LOCAL|MKT\s+(?:HP|TN|TH|PT)\b)/i.test(l07);
-  const poolKey = (bu: string, month: string, isNtw: boolean) => JSON.stringify([bu, month, isNtw]);
+  const allocationsByMonth = savedRoster
+    ? { ...savedRoster.allocationsByMonth }
+    : rosterAllocationsByMonth(rosterRows, activeReportingMonth);
+  // Older manual uploads saved only the aggregate by receiving center.
+  for (const [bu, centers] of Object.entries(savedRoster?.groupedData ?? {})) {
+    for (const [l07, periods] of Object.entries(centers)) {
+      if (isMktLocalPool(l07)) continue;
+      for (const [monthLabel, types] of Object.entries(periods)) {
+        const month = normalizePivotMonth(monthLabel);
+        if (savedRoster?.allocationsByMonth?.[month]) continue;
+        const allocations = allocationsByMonth[month] ??= [];
+        for (const [name, value] of Object.entries(types)) {
+          const type = formatPivotTypeHeader(name);
+          const amount = Number(value);
+          if (isMktRosterTypeColumn(type) && Number.isFinite(amount)) allocations.push({ employeeId: "", bu, l07, type, amount });
+        }
+      }
+    }
+  }
+
+  const mktReconciliation: Record<string, PivotMktReconciliation> = {};
+  const coverageByMonth = new Map<string, { ids: Set<string>; hasUnknown: boolean }>();
+  const employeeDifferences = new Map<string, Map<string, number>>();
+  const comparisonFor = (month: string) =>
+    mktReconciliation[month] ??= { grossPay: 0, roster: 0, pendingGrossPay: 0, mismatchedEmployees: 0 };
+  const recordEmployee = (month: string, employeeId: string, amount: number) => {
+    if (!employeeId) return;
+    const differences = employeeDifferences.get(month) ?? new Map<string, number>();
+    differences.set(employeeId, (differences.get(employeeId) ?? 0) + amount);
+    employeeDifferences.set(month, differences);
+  };
+  for (const [month, allocations] of Object.entries(allocationsByMonth)) {
+    const comparison = comparisonFor(month);
+    const ids = new Set<string>();
+    let hasUnknown = false;
+    for (const { employeeId, amount } of allocations) {
+      if (employeeId) ids.add(employeeId);
+      else hasUnknown = true;
+      comparison.roster += amount;
+      recordEmployee(month, employeeId, amount);
+    }
+    if (allocations.length) coverageByMonth.set(month, { ids, hasUnknown });
+  }
 
   const addAmount = (
     buRaw: string,
@@ -594,7 +690,7 @@ export function buildPivotFromAppData(
     amount: number,
     sourceRaw?: unknown,
   ) => {
-    if (!Number.isFinite(amount) || (amount === 0 && typeRaw !== GROSS_PAY_TOTAL)) return;
+    if (!Number.isFinite(amount) || (amount === 0 && typeRaw !== PIVOT_ROW_TOTAL)) return;
     let bu = (buRaw || "").trim().toUpperCase();
     const sourceMonth = (monthRaw || "").trim();
     let month = sourceMonth || activeReportingMonth || "03.2026";
@@ -619,7 +715,7 @@ export function buildPivotFromAppData(
 
     if (type === "EXCLUDE" || type === "ADD" || type === "CANCEL") return;
 
-    if (type !== GROSS_PAY_TOTAL) uniqueTypes.add(type);
+    if (type !== PIVOT_ROW_TOTAL) uniqueTypes.add(type);
 
     if (!newGroupedData[bu]) newGroupedData[bu] = {};
     if (!newGroupedData[bu][l07]) newGroupedData[bu][l07] = {};
@@ -637,13 +733,10 @@ export function buildPivotFromAppData(
     amounts: Record<string, number>;
     total: number;
   };
-  type RosterEntry = { bu: string; l07: string; month: string; type: string; amount: number; source: string };
-  const pools = new Map<string, { grossPay: GrossPayEntry[]; roster: RosterEntry[]; amount: number; rosterAmount: number }>();
-
   const addGrossPay = ({ bu, l07, month, source, amounts, total }: GrossPayEntry) => {
     if (total === 0 && Object.keys(amounts).length === 0) return;
     for (const [type, amount] of Object.entries(amounts)) addAmount(bu, l07, month, type, amount, source);
-    addAmount(bu, l07, month, GROSS_PAY_TOTAL, total, source);
+    addAmount(bu, l07, month, PIVOT_ROW_TOTAL, total, source);
   };
 
   sheet1Rows.forEach((sourceRow) => {
@@ -663,7 +756,7 @@ export function buildPivotFromAppData(
       ? resolveSummerBonusCenterL07(rawL07)
       : null;
     const mappedL07 = summerCenter?.l07 || normalizePivotL07(rawL07);
-    const isLocalPool = isLocalMktPool(mappedL07);
+    const isLocalPool = isMktLocalPool(mappedL07);
     // Some Gross Pay imports store NTW under the generic MKT L07 but retain
     // the original Center. It still funds NTW, not the rest of MKT Local.
     const isNtw = mappedL07.toUpperCase() === "NTW" || (isLocalPool &&
@@ -682,7 +775,6 @@ export function buildPivotFromAppData(
     // A recorded Gross Pay row with a blank amount contributes zero in the
     // table. Raw, charge-only worksheets can still fall back to their charges.
     const totalPay = grossPayRowAmount(row) ?? (grossPayRowVisible(row) ? 0 : undefined);
-    grossPayMonths.add(month);
     const isPool = isLocalPool || isNtw;
 
     const amounts: Record<string, number> = {};
@@ -734,103 +826,40 @@ export function buildPivotFromAppData(
       addGrossPay(entry);
       return;
     }
-    const key = poolKey(bu, month, isNtw);
-    const pool = pools.get(key) ?? { grossPay: [], roster: [], amount: 0, rosterAmount: 0 };
-    pool.grossPay.push(entry);
-    pool.amount += total;
-    pools.set(key, pool);
-  });
-
-  const addRosterAmount = (buRaw: string, l07: string, monthRaw: string, type: string, amount: number, source = l07) => {
-    if (!amount || !isMktRosterTypeColumn(type) || isLocalMktPool(l07) || !Number.isFinite(amount)) return;
-    const month = normalizePivotMonth(monthRaw);
-    const bu = resolveMasterSpecialCenter(l07, buRaw)?.business || normalizeGrossPayBusiness(buRaw);
-    if (!reconcileToGrossPay && !grossPayMonths.has(month)) {
-      addAmount(bu, l07, month, type, amount, source);
+    const { OTHER: other = 0, "MKT LOCAL": mkt = 0, ...otherCharges } = amounts;
+    const hasOtherCharges = Object.keys(otherCharges).length > 0;
+    const pooledAmount = hasOtherCharges ? other + mkt : total;
+    if (pooledAmount === 0) {
+      addGrossPay(entry);
       return;
     }
-    const ntwKey = poolKey(bu, month, true);
-    const pool = pools.get(l07.toUpperCase() === "NTW" && pools.has(ntwKey) ? ntwKey : poolKey(bu, month, false));
-    if (!pool) return;
-    pool.roster.push({ bu, l07, month, type, amount, source });
-    pool.rosterAmount += amount;
-  };
 
-  latestPivotRosterRows(savedRoster ? [] : rosterRows.filter(isMasterPivotRosterRow), activeReportingMonth).forEach((row) => {
-    const sourceL07 = String(row.l07 || row.L07 || row.Center || "").trim();
-    const classCenter = isLocalMktPool(sourceL07) ? row.Class || row.class : undefined;
-    const center = String(
-      row["chargeToCenterCode"] ||
-        row["chargeToCenterMkt"] ||
-        row["Charge To Center MKT"] ||
-        row["CHARGE TO CENTER"] ||
-        classCenter ||
-        row["Center"] ||
-        "",
-    ).trim();
-    const resolvedCenter = resolveMktRosterCenter(center);
-    const l07 = String(resolvedCenter.l07 || row["l07"] || row["L07"] || "").trim();
-    if (!l07 || isLocalMktPool(l07)) return;
-
-    const rawDuration =
-      row["durationHours"] ??
-      row["duration"] ??
-      row["DURATION"] ??
-      row["HOURS"] ??
-      0;
-    const durationHours = row["durationHours"] !== undefined
-      ? parseMoneyToNumber(row["durationHours"])
-      : parseDurationToHours(rawDuration);
-    const salary = durationHours > 0
-      ? durationHours * 20000
-      : parseMoneyToNumber(
-          row["calculatedSalary"] ||
-            row["TOTAL PAYMENT"] ||
-            row["TOTAL"] ||
-            row["totalPayment"] ||
-            0,
-        );
-    const bu = String(
-      resolvedCenter.business ||
-      row["bu"] ||
-      row["Business"] ||
-      row["business"] ||
-      getBusinessFromL07(l07));
-    const month = getMasterRosterMonth(row, activeReportingMonth);
-    const rawRowType = row["type"] || row["Type"] || row["LOẠI"] || row["Phân loại"] || row["Nghiệp vụ"] || "MKT LOCAL";
-    let rowType = formatPivotTypeHeader(String(rawRowType));
-
-    // Prevent Roster rows from accidentally writing into Gross Pay columns (e.g. LXO, EC)
-    if (rowType === "LXO" || rowType === "EC" || rowType === "PT-DEMO" || rowType === "OTHER") {
-      rowType = "MKT LOCAL";
+    const employeeId = mktEmployeeId(row);
+    const coverage = coverageByMonth.get(month);
+    const comparison = comparisonFor(month);
+    comparison.grossPay += pooledAmount;
+    recordEmployee(month, employeeId, -pooledAmount);
+    if (coverage && (coverage.hasUnknown || !employeeId || coverage.ids.has(employeeId))) {
+      addGrossPay({ ...entry, amounts: hasOtherCharges ? otherCharges : {}, total: total - pooledAmount });
+    } else {
+      comparison.pendingGrossPay += pooledAmount;
+      addGrossPay(entry);
     }
-
-    if (salary > 0) addRosterAmount(bu, l07, month, rowType, salary, center);
   });
 
-  for (const [bu, centers] of Object.entries(savedRoster?.groupedData ?? {})) {
-    for (const [l07, periods] of Object.entries(centers)) {
-      for (const [month, types] of Object.entries(periods)) {
-        for (const [type, amount] of Object.entries(types)) {
-          addRosterAmount(bu, l07, month, type, Number(amount));
-        }
-      }
+  for (const [month, allocations] of Object.entries(allocationsByMonth)) {
+    if (!allocations.length) continue;
+    MKT_ROSTER_CODES.forEach(code => uniqueTypes.add(code));
+    for (const { bu, l07, type, amount } of allocations) {
+      addAmount(bu, l07, month, type, amount, l07);
+      addAmount(bu, l07, month, PIVOT_ROW_TOTAL, amount, l07);
     }
   }
-  for (const pool of pools.values()) {
-    // Roster may supply a breakdown only if it accounts for the whole pool.
-    // Otherwise keep the actual Gross Pay L07 and charge values.
-    if (!pool.roster.length || pool.amount <= 0 || Math.abs(pool.amount - pool.rosterAmount) > 0.000001) {
-      pool.grossPay.forEach(addGrossPay);
-      continue;
+  for (const [month, differences] of employeeDifferences) {
+    if (coverageByMonth.get(month)?.hasUnknown) continue;
+    for (const amount of differences.values()) {
+      if (Math.abs(amount) > 0.000001) comparisonFor(month).mismatchedEmployees++;
     }
-    let remaining = pool.amount;
-    pool.roster.forEach(({ bu, l07, month, type, amount, source }, index) => {
-      const total = index === pool.roster.length - 1 ? remaining : amount;
-      addAmount(bu, l07, month, type, total, source);
-      addAmount(bu, l07, month, GROSS_PAY_TOTAL, total, source);
-      remaining -= total;
-    });
   }
 
   const priorityOrder = [
@@ -862,7 +891,19 @@ export function buildPivotFromAppData(
     return a.localeCompare(b);
   });
 
-  return { groupedData: newGroupedData, typeColumns: sortedTypes };
+  return { groupedData: newGroupedData, typeColumns: sortedTypes, mktReconciliation, allocationsByMonth };
+}
+
+export function replacePivotRosterMonths(
+  cache: PivotMktTypeCache,
+  rows: Record<string, unknown>[],
+  reportingMonth: string,
+  months: string[],
+  manualUpload = false,
+): PivotMktTypeCache {
+  if (!months.length) return cache;
+  const pivot = buildPivotFromAppData([], [], rows, reportingMonth);
+  return updatePivotMktTypeCache(cache, pivot.groupedData, pivot.typeColumns, months, manualUpload, pivot.allocationsByMonth);
 }
 
 export function refreshPivotRosterCache(
@@ -875,7 +916,5 @@ export function refreshPivotRosterCache(
   const months = [...new Set(roster.map(row => getMasterRosterMonth(row, reportingMonth)))].filter(month =>
     forceMonths.includes(month) || !cache.manualMonths?.includes(month),
   );
-  if (!months.length) return cache;
-  const pivot = buildPivotFromAppData([], [], roster, reportingMonth);
-  return updatePivotMktTypeCache(cache, pivot.groupedData, pivot.typeColumns, months);
+  return replacePivotRosterMonths(cache, roster, reportingMonth, months);
 }

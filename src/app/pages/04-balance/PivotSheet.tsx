@@ -36,24 +36,26 @@ import {
 import { useAppData } from "../../lib/contexts/AppDataContext";
 import {
   buildPivotFromAppData,
-  formatPivotTypeHeader,
   getPivotDataMonths,
   getPivotRowTotal,
   getPivotSourceLabels,
   getPivotSourceKeys,
   isMasterPivotRosterRow,
+  MKT_ROSTER_CODES,
   normalizePivotMonth,
   omitPivotMonths,
   readPivotMktTypeCache,
   refreshPivotRosterCache,
+  replacePivotRosterMonths,
   reuseUnchangedPivotMonths,
   PIVOT_CACHE_VERSION,
   updatePivotMktTypeCache,
   writePivotMktTypeCache,
   type PivotGroupedData,
+  type PivotMktReconciliation,
 } from "../../lib/utils/pivot-utils";
-import { resolveMktRosterCenter } from "../../lib/utils/center-utils";
-import { parseDurationToHours } from "../../lib/schemas/excel-schema";
+import { readMasterMktRosterSheet } from "../../lib/utils/master-mkt-roster";
+import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
 import { parseMoneyToNumber as parseExcelMoney } from "../../lib/utils/data-utils";
 import { toast } from "sonner";
 import {
@@ -342,15 +344,6 @@ function processNorthLogic(rawCenter: string) {
   return { chargeToCenterMkt: "", l07, bu };
 }
 
-function processTimesheetMktLogic(inputData: { chargetocenterCode: string }) {
-  const resolved = resolveMktRosterCenter(inputData.chargetocenterCode);
-  return {
-    chargeToCenterMkt: resolved.chargeToCenterMkt,
-    l07: resolved.l07,
-    bu: resolved.business || "OTHER",
-  };
-}
-
 function parseMonthFromFileName(fileName: string, globalMonth?: string): string | null {
   if (!fileName) return null;
   const match = fileName.match(/\b(0?[1-9]|1[0-2])[./-](20\d{2})\b/);
@@ -414,6 +407,7 @@ export function PivotSheet() {
 
   const [groupedData, setGroupedData] = useState<PivotGroupedData>({});
   const [typeColumns, setTypeColumns] = useState<string[]>([]);
+  const [mktReconciliation, setMktReconciliation] = useState<Record<string, PivotMktReconciliation>>({});
   const [diagnosticLogs, setDiagnosticLogs] = useState<any[]>([]);
   const [_sourceInfo, _setSourceInfo] = useState("");
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -727,8 +721,7 @@ export function PivotSheet() {
 
   const processFileBuffers = useCallback(async (fileList: { name: string; bank?: string; buffer: ArrayBuffer; month: string }[]) => {
     const grossRows: Record<string, unknown>[] = [];
-    const mktGroupedData: PivotGroupedData = {};
-    const mktTypeColumns = new Set<string>();
+    const mktRows: Record<string, unknown>[] = [];
     const mktMonths = new Set<string>();
     let processedMktFiles = 0;
     const newLogs: any[] = [];
@@ -825,114 +818,11 @@ export function PivotSheet() {
           }
         } else if (processType === "MKT LOCAL NORTH") {
           if (mktMonths.has(item.month)) continue;
-          const centerColIdx = headers.findIndex((h: any) => {
-            if (!h) return false;
-            const val = String(h).trim().toUpperCase();
-            return (
-              val === 'CHARGE TO CENTER' ||
-              val === 'CHARGE TO CENTER MKT' ||
-              val === 'CHARGETOCENTER' ||
-              val === 'CHARGETOCENTERCODE' ||
-              val.includes('CHARGE TO CENTER') ||
-              val === 'CENTER' ||
-              val === 'CENTERS' ||
-              val === 'MÃ TT' ||
-              val === 'TRUNG TÂM' ||
-              val === 'CƠ SỞ'
-            );
-          });
-          const allocationColIdx = headers.findIndex((header: unknown) =>
-            /^CHARGE\s*TO\s*CENTER/i.test(String(header || "").trim()),
-          );
-          const classColIdx = headers.findIndex((header: unknown) => String(header || "").trim().toUpperCase() === "CLASS");
-          const typeColIdx = headers.findIndex((h: any) => {
-            if (!h) return false;
-            const val = String(h).trim().toUpperCase();
-            return (
-              val === 'TYPE' ||
-              val === 'CODE' ||
-              val === 'TASK TYPE' ||
-              val === 'TYPE CODE' ||
-              val === 'LOẠI' ||
-              val === 'PHÂN LOẠI' ||
-              val === 'MÃ' ||
-              val.includes('TYPE') ||
-              val.includes('CODE') ||
-              val.includes('LOẠI')
-            );
-          });
-          const durationColIdx = headers.findIndex((h: any) => {
-            if (!h) return false;
-            const val = String(h).trim().toUpperCase();
-            return (
-              val === 'DURATION' ||
-              val === 'HOURS' ||
-              val === 'HOUR' ||
-              val === 'SỐ GIỜ' ||
-              val === 'GIỜ' ||
-              val === 'TOTAL HOURS' ||
-              val.includes('DURATION') ||
-              val.includes('HOURS') ||
-              val.includes('GIỜ')
-            );
-          });
-
-          const totalColIdx = headers.findIndex((h: unknown) => {
-            const label = String(h || "").trim().toUpperCase();
-            return label.includes("TOTAL") || label.includes("THỰC NHẬN") ||
-              label.includes("LƯƠNG") || label.includes("SỐ TIỀN");
-          });
-          if (centerColIdx === -1 || (durationColIdx === -1 && totalColIdx === -1)) continue;
+          const roster = readMasterMktRosterSheet(jsonData, item.month, item.name);
+          if (!roster) continue;
           processedMktFiles += 1;
           mktMonths.add(item.month);
-
-          for (let i = headerRowIdx + 1; i < jsonData.length; i++) {
-            const row = jsonData[i];
-            if (!row || row.length === 0) continue;
-
-            const sourceCenter = row[centerColIdx];
-            const resolvedSource = resolveMktRosterCenter(String(sourceCenter || "")).l07;
-            const rawCenter = row[allocationColIdx] ||
-              (resolvedSource.startsWith("MKT LOCAL NORTH") && row[classColIdx]) ||
-              sourceCenter;
-            if (!rawCenter) continue;
-
-            const mapped = processTimesheetMktLogic({ chargetocenterCode: String(rawCenter) });
-            const { bu, l07 } = mapped;
-
-            // Bỏ qua MKT LOCAL NORTH và các trạm con của nó vì lương đã được tách vào LDEM/LRET/LDEC...
-            if (!l07 || l07.toUpperCase().includes("MKT LOCAL NORTH")) continue;
-
-            let durationHours = 0;
-            if (durationColIdx !== -1 && row[durationColIdx] !== undefined) {
-              durationHours = parseDurationToHours(row[durationColIdx]);
-            }
-            let calculatedSalary = durationHours * 20000;
-
-            if (calculatedSalary === 0 && totalColIdx !== -1) {
-              calculatedSalary = parseExcelMoney(row[totalColIdx]);
-            }
-
-            if (calculatedSalary === 0) continue;
-
-            const rawType = (typeColIdx !== -1 && row[typeColIdx] !== undefined)
-              ? String(row[typeColIdx]).trim()
-              : "MKT LOCAL";
-
-            const typeVal = formatPivotTypeHeader(rawType || "UNSPECIFIED");
-            if (typeVal === "EXCLUDE") continue;
-            mktTypeColumns.add(typeVal);
-
-            if (!mktGroupedData[bu]) mktGroupedData[bu] = {};
-            if (!mktGroupedData[bu][l07]) mktGroupedData[bu][l07] = {};
-            if (!mktGroupedData[bu][l07][item.month]) {
-              mktGroupedData[bu][l07][item.month] = {};
-            }
-            if (!mktGroupedData[bu][l07][item.month][typeVal]) {
-              mktGroupedData[bu][l07][item.month][typeVal] = 0;
-            }
-            mktGroupedData[bu][l07][item.month][typeVal] += calculatedSalary;
-          }
+          for (const row of roster) mktRows.push(row);
         }
       } catch (err) {
         console.error("Error processing file buffer:", item.name, err);
@@ -941,8 +831,7 @@ export function PivotSheet() {
 
     return {
       grossRows,
-      mktGroupedData,
-      mktTypeColumns: Array.from(mktTypeColumns).sort(),
+      mktRows,
       mktMonths: Array.from(mktMonths).sort(),
       processedMktFiles,
       logs: newLogs,
@@ -1013,7 +902,7 @@ export function PivotSheet() {
           logs = [...logs, ...raw.logs];
           const replaced = raw.mktMonths.filter(canReplaceRoster);
           if (replaced.length > 0) {
-            mktCache = updatePivotMktTypeCache(mktCache, raw.mktGroupedData, raw.mktTypeColumns, replaced);
+            mktCache = replacePivotRosterMonths(mktCache, raw.mktRows, reportingMonth, replaced);
             writePivotMktTypeCache(mktCache);
           }
         }
@@ -1021,7 +910,7 @@ export function PivotSheet() {
 
       if (version !== loadVersion.current) return;
       const rebuilt = buildPivotFromAppData(grossRows, [], [], reportingMonth, {
-        savedRoster: mktCache, reconcileToGrossPay: hasProcessedGrossPay,
+        savedRoster: mktCache,
       });
       const sourceKeys = getPivotSourceKeys(rebuilt.groupedData);
       const restored = reuseUnchangedPivotMonths(
@@ -1037,6 +926,7 @@ export function PivotSheet() {
       loadedSource.current = { sourceKeys, hasProcessedGrossPay };
       setGroupedData(restored);
       setTypeColumns(restoredTypes);
+      setMktReconciliation(rebuilt.mktReconciliation);
       setDiagnosticLogs(logs);
       _setSourceInfo(info);
       try {
@@ -1114,12 +1004,8 @@ export function PivotSheet() {
         return;
       }
 
-      const nextMktTypeCache = updatePivotMktTypeCache(
-        readPivotMktTypeCache(),
-        res.mktGroupedData,
-        res.mktTypeColumns,
-        res.mktMonths,
-        true,
+      const nextMktTypeCache = replacePivotRosterMonths(
+        readPivotMktTypeCache(), res.mktRows, appData.globalMonth || "03.2026", res.mktMonths, true,
       );
       writePivotMktTypeCache(nextMktTypeCache);
       await latestMasterLoader.current(false, false, undefined, res.mktMonths, res.logs);
@@ -1342,12 +1228,18 @@ export function PivotSheet() {
     return { allFlatRows, totalCenters: allFlatRows.length, hasTypeAmounts, grandTotals, superGrandTotal };
   }, [safeGroupedData, safeTypeColumns, selectedMonthFilter, buFilterMode]);
 
+  const showMktCodes = safeTypeColumns.some((type, index) => MKT_ROSTER_CODES.includes(type) && hasTypeAmounts[index]);
   const isTypeColHidden = useCallback((type: string, idx: number) => {
     if (hiddenColumns[`type_${type}`] !== undefined) {
       return hiddenColumns[`type_${type}`];
     }
-    return !hasTypeAmounts[idx];
-  }, [hasTypeAmounts, hiddenColumns]);
+    return !hasTypeAmounts[idx] && !(showMktCodes && MKT_ROSTER_CODES.includes(type));
+  }, [hasTypeAmounts, hiddenColumns, showMktCodes]);
+
+  const comparisons = Object.entries(mktReconciliation).filter(([month]) =>
+    (selectedMonthFilter === "ALL" || month === selectedMonthFilter) &&
+    !appData.PivotMasterClearedMonths?.some(cleared => normalizePivotMonth(cleared) === month),
+  );
 
   const sortedFlatRows = useMemo(() => {
     if (!sortField) return allFlatRows;
@@ -2075,6 +1967,34 @@ export function PivotSheet() {
         
         {/* Counter & quick reset */}
         <div className="flex items-center gap-2 text-[10.5px] font-medium text-muted-foreground ml-auto shrink-0 whitespace-nowrap">
+          {comparisons.length > 0 && (
+            <Popover>
+              <PopoverTrigger asChild>
+                <button type="button" className="rounded-full border border-border bg-card px-2.5 py-0.5 font-semibold text-foreground hover:border-primary/40">
+                  Đối chiếu MKT
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-72 max-w-[calc(100vw-1.5rem)] space-y-3 text-xs">
+                <div className="font-semibold">MKT Local North · Tất cả BU</div>
+                <div className="max-h-64 space-y-3 overflow-y-auto">
+                  {comparisons.map(([month, values]) => (
+                    <section key={month} className="space-y-1 border-t border-border pt-2">
+                      <h4 className="font-semibold">{month}</h4>
+                      <dl className="grid grid-cols-[1fr_auto] gap-x-2 gap-y-1 tabular-nums">
+                        <dt>Gross Pay</dt><dd className="text-right">{formatNumber(values.grossPay)}</dd>
+                        <dt>Roster</dt><dd className="text-right">{formatNumber(values.roster)}</dd>
+                        <dt>Roster − Gross Pay</dt><dd className="text-right font-semibold">{formatNumber(values.roster - values.grossPay)}</dd>
+                        {values.pendingGrossPay !== 0 && <>
+                          <dt>Gross Pay chưa có Roster</dt><dd className="text-right">{formatNumber(values.pendingGrossPay)}</dd>
+                        </>}
+                      </dl>
+                      {values.mismatchedEmployees > 0 && <p className="text-muted-foreground">{values.mismatchedEmployees} nhân viên chưa khớp</p>}
+                    </section>
+                  ))}
+                </div>
+              </PopoverContent>
+            </Popover>
+          )}
           <span className="tabular-nums">
             {buFilterMode !== "ALL" ? (
               <span>

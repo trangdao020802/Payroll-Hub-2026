@@ -404,7 +404,6 @@ const buildPivotRows = (
   rosterRows: DataRow[],
   reportingMonth: string,
   clearedMonths: readonly string[],
-  hasProcessedGrossPay: boolean,
 ) => {
   const savedRoster = refreshPivotRosterCache(readPivotMktTypeCache(), rosterRows, reportingMonth);
   const result = buildPivotFromAppData(
@@ -412,7 +411,7 @@ const buildPivotRows = (
     [],
     [],
     reportingMonth,
-    { savedRoster, reconcileToGrossPay: hasProcessedGrossPay },
+    { savedRoster },
   );
   const otherMonths = getPivotDataMonths(result.groupedData).filter(month => month !== reportingMonth);
   const groupedData = omitPivotMonths(result.groupedData, [...clearedMonths, ...otherMonths]);
@@ -532,7 +531,6 @@ export function createMasterExportDefinition(
     appData.Master_Roster || [],
     reportingMonth,
     appData.PivotMasterClearedMonths || [],
-    allGrossPay.length > 0 || !!appData.TableOriginals?.Sheet1_AE,
   );
 
   const dateStamp = new Date().toISOString().slice(0, 10);

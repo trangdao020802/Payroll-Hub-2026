@@ -5,7 +5,7 @@ import type { OriginalField } from "./table-originals";
 import type { MasterWorkbookPayload } from "../../workers/masterImport.worker";
 import {
   buildPivotFromAppData, getMasterRosterMonth, getPivotSourceKeys, normalizePivotMonth,
-  readPivotMktTypeCache, PIVOT_CACHE_VERSION, reuseUnchangedPivotMonths, updatePivotMktTypeCache,
+  readPivotMktTypeCache, PIVOT_CACHE_VERSION, replacePivotRosterMonths, reuseUnchangedPivotMonths,
   writePivotMktTypeCache, type PivotGroupedData,
 } from "./pivot-utils";
 import {
@@ -22,11 +22,10 @@ import { resolveDeductionsSheetSource } from "./deductions-sheet-source";
 import { hasRequiredDeductionsFields } from "./deductions-row-validation";
 import { grossPayRowVisible, resolveGrossPayTotal } from "./gross-pay";
 import {
-  mapL07, getCenterInfoByAECode,
   resolveMultiOrSingleAE,
   resolveMktAndCenterL07, resolveSummerBonusCenterL07,
 } from "./center-utils";
-import { parseDurationToHours } from "../schemas/excel-schema";
+import { readMasterMktRosterSheet } from "./master-mkt-roster";
 import { normalizeGrossPaySpecialCenter } from "./master-special-centers";
 
 function cleanIDNumber(val: any): string {
@@ -301,110 +300,12 @@ export async function processMasterAEData(
 
             if (isRosterSheet) {
               if (sheetName !== rosterSheetName) continue;
-              let headerRowIndex = -1;
-              for (let r = 0; r < Math.min(30, rows.length); r++) {
-                const rowStr = rows[r]
-                  .map((c) => String(c || "").toUpperCase())
-                  .join(" ");
-                if (
-                  (rowStr.includes("FULL NAME") ||
-                    rowStr.includes("HỌ VÀ TÊN") ||
-                    rowStr.includes("HỌ TÊN") ||
-                    rowStr.includes("TÊN") ||
-                    rowStr.includes("NAME")) &&
-                  (rowStr.includes("ID") ||
-                    rowStr.includes("MÃ NV") ||
-                    rowStr.includes("MANV") ||
-                    rowStr.includes("DATE") ||
-                    rowStr.includes("NGÀY") ||
-                    rowStr.includes("TYPE") ||
-                    rowStr.includes("CLASS"))
-                ) {
-                  headerRowIndex = r;
-                  break;
-                }
-              }
-
-              if (headerRowIndex === -1) {
-                headerRowIndex = 0;
-              }
-
-              const h = rows[headerRowIndex].map((c) => String(c || "").trim());
-
-              const iCenter = getColIndex(h, "Center", {}, ["CENTER", "TRUNG TÂM", "MÃ AE", "AE CODE", "AE", "LOCATION"]);
-              const iId = getColIndex(h, "ID Number", {}, ["ID", "MÃ NV", "MANV", "TEACHER ID", "EMP ID", "CODE"]);
-              const iName = getColIndex(h, "Full name", {}, ["FULL NAME", "NAME", "HỌ VÀ TÊN", "TÊN", "HỌ TÊN"]);
-              const iDate = getColIndex(h, "Date", {}, ["DATE", "NGÀY", "TK_DATE", "SESSION DATE", "DAY"]);
-              const iType = getColIndex(h, "Type", {}, ["TYPE", "TASK TYPE", "CODE", "LOẠI", "ACTIVITY", "TASKTYPE"]);
-              const iClass = getColIndex(h, "Class", {}, ["CLASS", "LỚP", "CLASS CODE", "MÃ LỚP"]);
-              const iFrom = getColIndex(h, "From", {}, ["FROM", "START", "START TIME", "TỪ"]);
-              const iTo = getColIndex(h, "To", {}, ["TO", "END", "END TIME", "ĐẾN"]);
-              const iDuration = getColIndex(h, "Duration", {}, ["DURATION", "HOURS", "SỐ GIỜ", "GIỜ", "TK_DURATION", "TOTAL HOURS"]);
-              const iNotes = getColIndex(h, "Notes", {}, ["NOTES", "NOTE", "GHI CHÚ", "REMARKS"]);
-              const iChargeMkt = getColIndex(h, "Charge To Center MKT", {}, ["CHARGE TO CENTER MKT", "CHARGE TO CENTER", "CHARGETOCENTER"]);
-              if (iCenter === -1 && iChargeMkt === -1) continue;
+              const parsedRoster = readMasterMktRosterSheet(rows, normalizeMonth(itemMonth), item.name || "");
+              if (!parsedRoster) continue;
               foundAnySheet = true;
               sheetProcessed = true;
               rosterSheetRead = true;
-
-              for (let r = headerRowIndex + 1; r < rows.length; r++) {
-                const row = rows[r];
-                if (!row || row.every((cell) => cell === "")) continue;
-
-                const rawCenter = iCenter !== -1 && row[iCenter] !== undefined ? String(row[iCenter]).trim() : "";
-                const info = getCenterInfoByAECode(rawCenter);
-                const l07 = info?.l07 || rawCenter || "UNKNOWN";
-                const business = info?.bus || "";
-
-                const ma_nv = iId !== -1 && row[iId] !== undefined ? String(row[iId]).trim() : "";
-                const full_name = iName !== -1 && row[iName] !== undefined ? String(row[iName]).trim() : "";
-                const ngay = iDate !== -1 && row[iDate] !== undefined ? String(row[iDate]).trim() : "";
-                const type = iType !== -1 && row[iType] !== undefined ? String(row[iType]).trim() : "";
-                const className = iClass !== -1 && row[iClass] !== undefined ? String(row[iClass]).trim() : "";
-                const gio_vao = iFrom !== -1 && row[iFrom] !== undefined ? String(row[iFrom]).trim() : "";
-                const gio_ra = iTo !== -1 && row[iTo] !== undefined ? String(row[iTo]).trim() : "";
-
-                const rawDuration = iDuration !== -1 && row[iDuration] !== undefined ? row[iDuration] : "";
-                const duration = parseDurationToHours(rawDuration);
-
-                const notes = iNotes !== -1 && row[iNotes] !== undefined ? String(row[iNotes]).trim() : "";
-                const chargeToCenterMkt = iChargeMkt !== -1 && row[iChargeMkt] !== undefined ? String(row[iChargeMkt]).trim() : "";
-                const pivotCenter = chargeToCenterMkt || rawCenter;
-                const pivotCenterInfo = getCenterInfoByAECode(pivotCenter);
-                const pivotL07 = pivotCenterInfo?.l07 || mapL07(pivotCenter) || l07;
-                const pivotBusiness = pivotCenterInfo?.bus || business;
-
-                rosterDataToAppend.push({
-                  _rowId: generateUUID(),
-                  _sourceFile: item.name || "",
-                  center: rawCenter,
-                  l07: pivotL07,
-                  business: pivotBusiness,
-                  ma_nv,
-                  full_name,
-                  ngay,
-                  type,
-                  class: className,
-                  gio_vao,
-                  gio_ra,
-                  duration,
-                  durationHours: duration,
-                  notes,
-                  chargeToCenterMkt,
-                  chargeToCenterCode: chargeToCenterMkt,
-                  employeeId: ma_nv,
-                  fullName: full_name,
-                  maAE: rawCenter,
-                  date: ngay,
-                  taskType: type,
-                  classCode: className,
-                  from: gio_vao,
-                  to: gio_ra,
-                  month: normalizeMonth(itemMonth),
-                  _fileMonth: normalizeMonth(itemMonth),
-                  isMktLocal: true
-                });
-              }
+              for (const row of parsedRoster) rosterDataToAppend.push(row);
             } else if (
               !isMktFile &&
               !isRosterSheet &&
@@ -1283,20 +1184,6 @@ export async function processMasterAEData(
     const seenSheet1Keys = new Set();
     sheet1Data.forEach((sourceRow) => {
       const row = normalizeGrossPaySpecialCenter(sourceRow);
-      // TẠI CỘT L07 SẼ CHUYỂN HẾT SỐ LIỆU TỪ CỘT OTHER VỀ CỘT CHARGE MKT LOCAL
-      const l07Upper = String(row["L07"] || "").trim().toUpperCase();
-      if (
-
-        l07Upper === "MKT LOCAL NORTH"
-      ) {
-        const otherAmt = parseMoneyToNumber(row["CHARGE TO OTHER"] || 0);
-        if (otherAmt > 0) {
-          const currentMkt = parseMoneyToNumber(row["Charge MKT Local"] || 0);
-          row["Charge MKT Local"] = currentMkt + otherAmt;
-          row["CHARGE TO OTHER"] = 0;
-        }
-      }
-
       // Sheet 1 TOTAL PAYMENT is authoritative. Only derive it from the
       // visible charge columns when the source file does not provide a
       // usable total; otherwise new/custom charge columns would be lost.
@@ -1641,13 +1528,6 @@ export async function processMasterAEData(
       const rosterRowsForPivot = replaceRoster(appData);
       const grossRowsForPivot = mergeGrossPay(appData).filter(grossPayRowVisible);
       const reportingMonth = appData.globalMonth || "03.2026";
-      const rosterPivotResult = buildPivotFromAppData(
-        [],
-        [],
-        rosterRowsForPivot,
-        reportingMonth,
-      );
-
       let cachedPivotGroupedData: PivotGroupedData = {};
       let cachedPivotTypeColumns: string[] = [];
       let cachedSourceKeys: Record<string, string> | undefined;
@@ -1680,17 +1560,12 @@ export async function processMasterAEData(
         .filter(source => source.replacementRequested || !mktTypeCache.manualMonths?.includes(source.month))
         .map(source => source.month);
       if (monthsToUpdate.length > 0) {
-        mktTypeCache = updatePivotMktTypeCache(
-          mktTypeCache,
-          rosterPivotResult.groupedData || {},
-          rosterPivotResult.typeColumns || [],
-          monthsToUpdate,
-        );
+        mktTypeCache = replacePivotRosterMonths(mktTypeCache, rosterRowsForPivot, reportingMonth, monthsToUpdate);
         writePivotMktTypeCache(mktTypeCache);
       }
 
       const pivotResult = buildPivotFromAppData(grossRowsForPivot, [], [], reportingMonth, {
-        savedRoster: mktTypeCache, reconcileToGrossPay: hasProcessedGrossPay,
+        savedRoster: mktTypeCache,
       });
       const sourceKeys = getPivotSourceKeys(pivotResult.groupedData);
       const pivotGroupedData = reuseUnchangedPivotMonths(

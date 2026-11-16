@@ -6,7 +6,7 @@ import {
   getPivotRowTotal, getPivotSourceKeys, omitPivotMonths,
   refreshPivotRosterCache, reuseUnchangedPivotMonths, updatePivotMktTypeCache,
 } from "../src/app/lib/utils/pivot-utils";
-import { grossPayRowVisible, grossPayTotalsByMonth } from "../src/app/lib/utils/gross-pay";
+import { grossPayRowVisible } from "../src/app/lib/utils/gross-pay";
 import { processExcelData } from "../src/app/workers/pivot.worker";
 
 function workbookFile(name: string, sheetName: string, rows: (string | number)[][]) {
@@ -107,48 +107,53 @@ test("Master Pivot uses the reported Gross Pay amount, including zero and groupe
   assert.equal(getPivotRowTotal(pivot.groupedData.AHN.UNKNOWN[period]), -33500);
 });
 
-test("matched MKT and legacy NTW allocations use roster detail while a mismatched region keeps its Gross Pay charges", () => {
+test("Pivot allocates MKT by employee even when a region differs and keeps unrelated Gross Pay charges", () => {
   const month = "10.2026";
   const grossRow = (id: string, business: string, L07: string, amount: number) => ({
     "ID Number": id, Business: business, L07, "Tháng báo cáo": month, "TOTAL PAYMENT": amount,
   });
   const grossRows = [
     { ...grossRow("1", "AHN", "HN0027.OPK", 70000), LPAR01: 40000, "CHARGE TO LXO": 30000 },
-    grossRow("2", "AHN", "MKT LOCAL NORTH", 40000),
-    { ...grossRow("3", "AHP", "MKT LOCAL NORTH_HP", 20000), "CHARGE TO OTHER": 20000 },
+    { ...grossRow("2", "AHN", "MKT HN", 50000), "CHARGE TO OTHER": 40000, "CHARGE TO LXO": 10000 },
+    { ...grossRow("3", "AHN", "MKT LOCAL NORTH", 20000), "CHARGE TO OTHER": 20000 },
     { ...grossRow("4", "AHN", "MKT LOCAL NORTH", 40000), _rawAE: "NTW" },
+    { ...grossRow("5", "APT", "MKT LOCAL NORTH_PT", 30000), "Charge MKT Local": 30000 },
   ];
   const roster = [
-    { _sourceFile: "old.xlsx", month, chargeToCenterMkt: "Ocean Park", durationHours: 8, type: "LPAR" },
-    { _sourceFile: "latest.xlsx", month, l07: "MKT LOCAL NORTH", Class: "Ocean Park", durationHours: 2, type: "LPAR" },
-    { _sourceFile: "latest.xlsx", month, chargeToCenterMkt: "Hai Phong", durationHours: 3, type: "LDEM" },
-    { _sourceFile: "latest.xlsx", month, chargeToCenterMkt: "NTW", durationHours: 2, type: "LPAR" },
+    { _sourceFile: "old.xlsx", month, employeeId: 2, chargeToCenterMkt: "Ocean Park", durationHours: 8, type: "LPAR" },
+    { _sourceFile: "latest.xlsx", month, employeeId: 2, l07: "MKT LOCAL NORTH", Class: "Ocean Park", durationHours: 2, type: "LPAR" },
+    { _sourceFile: "latest.xlsx", month, employeeId: 3, chargeToCenterMkt: "Hai Phong", durationHours: 3, type: "LDEM" },
+    { _sourceFile: "latest.xlsx", month, employeeId: 4, chargeToCenterMkt: "NTW", durationHours: 2, type: "LPAR" },
   ];
   const savedRoster = refreshPivotRosterCache(extractPivotMktTypeData(), roster, month);
-  const pivot = buildPivotFromAppData(grossRows, [], [], month, { savedRoster, reconcileToGrossPay: true });
+  const pivot = buildPivotFromAppData(grossRows, [], [], month, { savedRoster });
   assert.equal(pivot.groupedData.AHN["HN0027.OPK"][month].LPAR01, 80000);
   assert.equal(pivot.groupedData.AHN.NTW[month].LPAR01, 40000);
   assert.equal(getPivotRowTotal(pivot.groupedData.AHN.NTW[month]), 40000);
-  assert.equal(pivot.groupedData.AHN["MKT LOCAL NORTH"], undefined);
-  assert.equal(pivot.groupedData.AHP["Hai Phong"], undefined);
-  assert.equal(pivot.groupedData.AHP["MKT LOCAL NORTH_HP"][month].OTHER, 20000);
-  for (const [bu, total] of grossPayTotalsByMonth(grossRows).get(month)!) {
-    const pivotTotal = Object.values(pivot.groupedData[bu]).reduce((sum, periods) => sum + getPivotRowTotal(periods[month] || {}), 0);
-    assert.equal(pivotTotal, total);
-  }
+  assert.equal(pivot.groupedData.AHP["Hai Phong"][month].LDEM01, 60000);
+  assert.equal(getPivotRowTotal(pivot.groupedData.AHN["MKT HN"][month]), 10000);
+  assert.equal(pivot.groupedData.AHN["MKT HN"][month].OTHER, undefined);
+  assert.equal(getPivotRowTotal(pivot.groupedData.APT["MKT LOCAL NORTH_PT"][month]), 30000);
+  assert.deepEqual(pivot.mktReconciliation[month], {
+    grossPay: 130000, roster: 140000, pendingGrossPay: 30000, mismatchedEmployees: 2,
+  });
 });
 
-test("an unmatched 2,000,000 NTW roster amount contributes neither a charge nor a negative adjustment", () => {
+test("NTW uses the Roster amount and reports the mismatch separately from Pivot amounts", () => {
   const month = "10.2026";
   const grossRows = [{
     "ID Number": "1", Business: "AHN", L07: "MKT LOCAL NORTH", "Tháng báo cáo": month,
     "TOTAL PAYMENT": 1720000, "Charge MKT Local": 1720000,
   }];
-  const roster = [{ month, chargeToCenterMkt: "NTW", durationHours: 100, type: "MOTH01" }];
-  const pivot = buildPivotFromAppData(grossRows, [], roster, month, { reconcileToGrossPay: true });
-  assert.deepEqual(Object.keys(pivot.groupedData.AHN), ["MKT LOCAL NORTH"]);
-  assert.deepEqual(pivot.typeColumns, ["MKT LOCAL"]);
-  assert.equal(getPivotRowTotal(pivot.groupedData.AHN["MKT LOCAL NORTH"][month]), 1720000);
+  const roster = [{ month, ID: "000000000001", "Charge to Center": "NTW", Amount: 2000000, Duration: "04:00", Type: "MOTH01" }];
+  const pivot = buildPivotFromAppData(grossRows, [], roster, month);
+  assert.deepEqual(Object.keys(pivot.groupedData.AHN), ["NTW"]);
+  assert.deepEqual(pivot.typeColumns, ["LDEC01", "LDEM01", "LPAR01", "LRET01", "MOTH01"]);
+  assert.equal(pivot.groupedData.AHN.NTW[month].MOTH01, 2000000);
+  assert.equal(getPivotRowTotal(pivot.groupedData.AHN.NTW[month]), 2000000);
+  assert.deepEqual(pivot.mktReconciliation[month], {
+    grossPay: 1720000, roster: 2000000, pendingGrossPay: 0, mismatchedEmployees: 1,
+  });
 });
 
 test("a changed or deleted Gross Pay period invalidates the corresponding Pivot cache only", () => {
