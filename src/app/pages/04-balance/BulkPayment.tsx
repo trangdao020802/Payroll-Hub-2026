@@ -894,7 +894,8 @@ export function BulkPayment({
     const sheet1Rows = grossPay?.data || [];
     const holdRows = appData.Hold_AE?.data || [];
     const transactionReferencePlan = buildTransactionReferenceSyncPlan({
-      grossRows: appData.Sheet1_AE.data,
+      // Match indexes must refer to the same monthly/saved rows read below.
+      grossRows: sheet1Rows,
       deductionRows: holdRows,
       transactionRows: bankExportRows,
       // Reconciliation Process Sync uses confirmed Batch Payment as the
@@ -1596,7 +1597,6 @@ export function BulkPayment({
   }, [
     appData.BankExport?.data,
     appData.Bank_North_AE?.data,
-    appData.Sheet1_AE?.data,
     grossPay,
     appData.Hold_AE?.data,
     appData.globalMonth,
