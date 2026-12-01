@@ -69,8 +69,14 @@ export function useMissingTimesheetCenters(
   // this table's refresh button is running. Only an explicit click starts it.
   const isRefreshing = refreshing;
 
-  const refreshMissing = useCallback(async () => {
-    if (running.current || isRefreshing || coverage.inputs.length === 0) return;
+  // Full refresh must include sources that already contain data or were marked successful.
+  // File-only uploads are not silently replaced with a different Drive document.
+  const linkedInputs = useMemo(() => inputs.filter(input => !!input.url?.trim()), [inputs]);
+  const refreshSources = useCallback(async (
+    sources: typeof coverage.inputs,
+    label: string,
+  ) => {
+    if (running.current || isRefreshing || sources.length === 0) return;
     running.current = true;
     setRefreshing(true);
     let successCount = 0;
@@ -79,23 +85,25 @@ export function useMissingTimesheetCenters(
       // Capture just this table's missing sources and preserve each successful
       // update if another source fails. Sequential fetches avoid Google throttling.
       await withTimesheetImportBatch(async () => {
-        for (const input of coverage.inputs) {
+        for (const input of sources) {
           const count = await syncRow(input.id, undefined, undefined, true);
           if (count !== null) successCount++;
           if (count === 0) emptyCount++;
         }
       });
-      const message = `Đã làm mới ${successCount}/${coverage.inputs.length} link Center còn thiếu.`;
-      if (successCount === coverage.inputs.length) toast.success(message);
+      const message = `Đã làm mới ${successCount}/${sources.length} ${label}.`;
+      if (successCount === sources.length) toast.success(message);
       else toast.warning(message);
       if (emptyCount) toast.info(`Đã bỏ qua ${emptyCount} link đồng bộ thành công nhưng không có dòng dữ liệu.`);
     } finally {
       running.current = false;
       setRefreshing(false);
     }
-  }, [coverage.inputs, isRefreshing, syncRow]);
+  }, [isRefreshing, syncRow]);
+  const refreshMissing = useCallback(() => refreshSources(coverage.inputs, "link Center còn thiếu"), [refreshSources, coverage.inputs]);
+  const refreshAll = useCallback(() => refreshSources(linkedInputs, "link Google Sheets"), [refreshSources, linkedInputs]);
 
-  return { ...coverage, isChecking, isRefreshing, refreshMissing, latestSyncAt };
+  return { ...coverage, isChecking, isRefreshing, refreshMissing, refreshAll, linkedCount: linkedInputs.length, latestSyncAt };
 }
 
 export type MissingTimesheetCenters = ReturnType<typeof useMissingTimesheetCenters>;

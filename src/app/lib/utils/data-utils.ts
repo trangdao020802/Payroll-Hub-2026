@@ -794,6 +794,7 @@ async function downloadGoogleSheet(
   try {
     response = await fetch("/api/gs-export", {
       method: "POST",
+      cache: "no-store",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url: sourceUrl }),
       signal,
@@ -866,7 +867,7 @@ async function downloadGoogleSheet(
 
   if (directUrl) {
     try {
-      const directRes = await fetch(directUrl, { signal });
+      const directRes = await fetch(directUrl, { signal, cache: "no-store" });
       if (directRes.ok) {
         const fileBlob = await directRes.blob();
         if (fileBlob.size && !looksLikeHtmlPayload(await fileBlob.slice(0, 2048).text())) {

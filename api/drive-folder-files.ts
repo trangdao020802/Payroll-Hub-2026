@@ -24,6 +24,7 @@ function cleanPrivateKey(key?: string): string | undefined {
 
 export default async function handler(req: any, res: any) {
   // Allow CORS
+  res.setHeader("Cache-Control", "private, no-store, max-age=0");
   res.setHeader("Access-Control-Allow-Credentials", "true");
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET,OPTIONS,PATCH,DELETE,POST,PUT");
@@ -91,14 +92,22 @@ export default async function handler(req: any, res: any) {
     const client = await auth.getClient();
     const drive = google.drive({ version: 'v3', auth: client as any });
     
-    const response = await drive.files.list({
-      q: `'${folderId}' in parents and trashed = false and mimeType != 'application/vnd.google-apps.folder'`,
-      fields: 'files(id, name, mimeType, modifiedTime, createdTime, shortcutDetails)',
-      supportsAllDrives: true,
-      includeItemsFromAllDrives: true,
-    });
+    const allFiles: any[] = [];
+    let pageToken: string | undefined;
+    do {
+      const response = await drive.files.list({
+        q: `'${folderId}' in parents and trashed = false and mimeType != 'application/vnd.google-apps.folder'`,
+        fields: 'nextPageToken, files(id, name, mimeType, modifiedTime, createdTime, shortcutDetails)',
+        pageSize: 1000,
+        pageToken,
+        supportsAllDrives: true,
+        includeItemsFromAllDrives: true,
+      });
+      allFiles.push(...(response.data.files || []));
+      pageToken = response.data.nextPageToken || undefined;
+    } while (pageToken);
 
-    const files = (response.data.files || []).map((f: any) => {
+    const files = allFiles.map((f: any) => {
       if (f.mimeType === 'application/vnd.google-apps.shortcut' && f.shortcutDetails?.targetId) {
         return {
           ...f,
