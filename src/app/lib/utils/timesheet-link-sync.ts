@@ -12,7 +12,7 @@ export const MKT_LOCAL_NORTH_URL = "https://docs.google.com/spreadsheets/d/1z7DJ
 type DriveFile = { id: string; name: string; modifiedTime?: string; createdTime?: string; webViewLink?: string; url?: string };
 export function fetchTimesheetFolderFiles(folderId: string, timeoutMs = 60_000): Promise<DriveFile[]> {
   return withDeadline(async signal => {
-    const response = await fetch(`/api/drive-folder-files?folderId=${encodeURIComponent(folderId)}`, { signal });
+    const response = await fetch(`/api/drive-folder-files?folderId=${encodeURIComponent(folderId)}`, { signal, cache: "no-store" });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || "Không thể lấy danh sách file từ thư mục. Vui lòng kiểm tra quyền truy cập.");
     if (!data.success || !Array.isArray(data.files)) throw new Error("Không tìm thấy file nào trong thư mục.");

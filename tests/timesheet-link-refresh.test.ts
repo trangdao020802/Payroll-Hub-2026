@@ -65,17 +65,19 @@ test("refresh uses Settings sync for only missing links, handles file-only sourc
   const requests: string[] = [];
   let failing = false;
   let unmatched = false;
+  let duration = 2;
   t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
     if (String(url).startsWith("/api/drive-folder-files?")) return Response.json({ success: true, files: [
       { id: "old-file", name: "VP0001.PCT.xlsx", modifiedTime: "2026-09-01T00:00:00Z" },
       { id: "new-file", name: "VP0001.PCT.xlsx", modifiedTime: "2026-09-20T00:00:00Z" },
     ] });
     assert.equal(url, "/api/gs-export");
+    assert.equal(init?.cache, "no-store");
     const source = JSON.parse(String(init?.body)).url;
     requests.push(source);
     if (failing && source === "missing-link") return Response.json({ error: "Access denied" }, { status: 403 });
     const l07 = unmatched ? "VP0001.PCT" : source === "missing-link" ? "TH0001.TPU" : source === "present-link" ? "HN0027.OPK" : "VP0001.PCT";
-    return new Response(`CENTER,ID NUMBER,FULL NAME,DATE,TYPE,FROM,TO,DURATION\n${l07},TEST001,Test Person,15/09/2026,IN-CLASS,09:00,11:00,2`, {
+    return new Response(`CENTER,ID NUMBER,FULL NAME,DATE,TYPE,FROM,TO,DURATION\n${l07},TEST001,Test Person,15/09/2026,IN-CLASS,09:00,11:00,${duration}`, {
       headers: { "content-type": "text/csv", "x-spreadsheet-name": `${l07}.csv` },
     });
   });
@@ -191,6 +193,26 @@ test("refresh uses Settings sync for only missing links, handles file-only sourc
   assert.equal(replaced.status, "success");
   assert.equal(harness.getData().Timesheet_Roster.filter(row => row._rowId === "missing").length, 1);
   assert.equal(harness.getData().Timesheet_Roster[0].ma_nv, "UNCHANGED");
+
+  // A successful existing center can change in Google Sheets without becoming missing.
+  harness.setData(initial());
+  await harness.render().syncRow("present");
+  await harness.render().syncRow("missing");
+  requests.length = 0;
+  duration = 4;
+  const refreshed = harness.render();
+  assert.equal(refreshed.linkedCount, 2);
+  await refreshed.refreshAll();
+  assert.deepEqual(requests, ["present-link", "missing-link"]);
+  const updated = harness.getData().Timesheet_Roster;
+  assert.equal(updated.filter(row => row._rowId === "present").length, 1);
+  assert.equal(updated.find(row => row._rowId === "present")?.duration, 4);
+  assert.equal(updated.find(row => row._rowId === "missing")?.duration, 4);
+  failing = true;
+  duration = 5;
+  await harness.render().refreshAll();
+  assert.equal(harness.getData().Timesheet_Roster.find(row => row._rowId === "present")?.duration, 5);
+  assert.equal(harness.getData().Timesheet_Roster.find(row => row._rowId === "missing")?.duration, 4);
 });
 
 

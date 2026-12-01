@@ -42,10 +42,15 @@ export function TimesheetCenterSettings({ coverage }: { coverage: MissingTimeshe
             {coverage.centers.join(", ")}
           </p>
         )}
+        <DropdownMenuItem disabled={coverage.isRefreshing || coverage.linkedCount === 0}
+          onSelect={() => { void coverage.refreshAll(); }} className="gap-2 cursor-pointer whitespace-nowrap">
+          <RefreshCw className={`h-3.5 w-3.5 ${coverage.isRefreshing ? "animate-spin" : ""}`} />
+          {coverage.isRefreshing ? "Refreshing Links TIMESHEET…" : `Refresh Links TIMESHEET (${coverage.linkedCount})`}
+        </DropdownMenuItem>
         <DropdownMenuItem disabled={coverage.isRefreshing || coverage.centers.length === 0}
           onSelect={() => { void coverage.refreshMissing(); }} className="gap-2 cursor-pointer whitespace-nowrap">
-          <RefreshCw className={`h-3.5 w-3.5 ${coverage.isRefreshing ? "animate-spin" : ""}`} />
-          {coverage.isRefreshing ? "Refreshing Links TIMESHEET…" : "Refresh Links TIMESHEET"}
+          <RefreshCw className="h-3.5 w-3.5" />
+          Chỉ đồng bộ Center thiếu
         </DropdownMenuItem>
         <div className="mx-2 mt-1 rounded-lg border border-border bg-muted/35 px-2.5 py-2">
           <div className="flex items-center justify-between gap-3 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
@@ -59,7 +64,7 @@ export function TimesheetCenterSettings({ coverage }: { coverage: MissingTimeshe
           </div>
         </div>
         <p className="px-2 py-1 text-xs leading-relaxed text-muted-foreground">
-          Chỉ đồng bộ khi bạn bấm nút. Bỏ qua L07 đã đồng bộ thành công nhưng không có trong bảng, hoặc chỉ có dữ liệu ngoài thời gian đang lọc.
+          Refresh Links tải lại tất cả link Google Sheets, kể cả Center đã đồng bộ thành công. Center thiếu là tùy chọn riêng. Nếu tải lỗi, giữ dữ liệu cũ và báo lỗi.
         </p>
       </DropdownMenuContent>
     </DropdownMenu>

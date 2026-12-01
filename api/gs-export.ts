@@ -23,7 +23,7 @@ function cleanPrivateKey(key?: string): string | undefined {
 }
 
 async function fetchWithRetry(url: string, retries = 3, delay = 1000): Promise<any> {
-  const response = await fetch(url);
+  const response = await fetch(url, { cache: "no-store", headers: { "Cache-Control": "no-cache" } });
   
   if (response.status === 429 && retries > 0) {
     await new Promise(resolve => setTimeout(resolve, delay));
@@ -136,6 +136,7 @@ async function fetchPublicRosterCsv(
 
 export default async function handler(req: any, res: any) {
   // Allow CORS
+  res.setHeader("Cache-Control", "private, no-store, max-age=0");
   res.setHeader("Access-Control-Allow-Credentials", "true");
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET,OPTIONS,PATCH,DELETE,POST,PUT");
