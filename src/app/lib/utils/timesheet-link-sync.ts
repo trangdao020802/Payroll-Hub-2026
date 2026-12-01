@@ -40,6 +40,24 @@ export async function resolveTimesheetLink(input: TimesheetLinkInput) {
   };
 }
 
+/** Include legacy IDs and filenames, but protect other configured sources. */
+export function getTimesheetLinkReplacementOptions(
+  data: AppData, input: TimesheetLinkInput, fileName: string,
+): Parameters<typeof replaceTimesheetRosterRows>[2] {
+  const targetL07 = normalizeTimesheetL07(input.l07);
+  const sameCenter = data.Timesheet_InputList.filter(row =>
+    row.id === input.id || (!!targetL07 && normalizeTimesheetL07(row.l07) === targetL07));
+  const otherCenters = data.Timesheet_InputList.filter(row => !sameCenter.includes(row));
+  return {
+    sourceRowIds: new Set([input.id, ...(input.legacyRowIds || []),
+      ...sameCenter.flatMap(row => [row.id, ...(row.legacyRowIds || [])])]),
+    targetL07: input.l07,
+    targetAeCode: input.aeCode || getCenterInfoByL07(input.l07)?.aeCode || "",
+    sourceFileNames: [input.fileName, fileName, ...sameCenter.map(row => row.fileName)],
+    protectedSourceRowIds: otherCenters.flatMap(row => [row.id, ...(row.legacyRowIds || [])]),
+  };
+}
+
 export function applyTimesheetLinkResult(
   previous: AppData,
   input: TimesheetLinkInput,
@@ -51,18 +69,31 @@ export function applyTimesheetLinkResult(
   // A deleted or reassigned source must not reappear when its request finishes.
   if (!currentInput || normalizeTimesheetL07(currentInput.l07) !== normalizeTimesheetL07(input.l07)) return previous;
   if (currentInput.url !== input.url && currentInput.url !== source.url) return previous;
-  const targetL07 = input.l07.trim();
-  const aeCode = input.aeCode || getCenterInfoByL07(targetL07)?.aeCode || "";
+  const options = getTimesheetLinkReplacementOptions(previous, input, source.fileName);
+  const roster = prepared && previous.Timesheet_Roster === prepared.original
+      ? prepared.rows : replaceTimesheetRosterRows(previous.Timesheet_Roster || [], rows, options);
+  const inputs = previous.Timesheet_InputList.map((row) => row.id === input.id ? {
+      ...row, ...source, status: "success" as const, count: rows.length, legacyRowIds: [],
+    } : row);
+  // Reset to default must not resurrect sessions deleted in the live Sheet.
+  // Refresh only this source in the previous baseline, keeping unrelated
+  // centers' original rows and avoiding cloning the entire live roster per link.
+  const originalRoster = previous.TableOriginals?.Timesheet_Roster;
+  const originalInputs = previous.TableOriginals?.Timesheet_InputList;
+  const baselineRoster = originalRoster && originalRoster !== previous.Timesheet_Roster
+    ? replaceTimesheetRosterRows(originalRoster, rows, options) : roster;
+  const baselineInputs = originalInputs
+    ? originalInputs.map(row => row.id === input.id ? inputs.find(item => item.id === input.id)! : row)
+    : inputs;
   return {
     ...previous,
-    Timesheet_Roster: prepared && previous.Timesheet_Roster === prepared.original
-      ? prepared.rows : replaceTimesheetRosterRows(previous.Timesheet_Roster || [], rows, {
-      sourceRowIds: new Set([input.id, ...(currentInput.legacyRowIds || [])]),
-      targetL07,
-      targetAeCode: aeCode,
-    }),
-    Timesheet_InputList: previous.Timesheet_InputList.map((row) => row.id === input.id ? {
-      ...row, ...source, status: "success", count: rows.length, legacyRowIds: [],
-    } : row),
+    Timesheet_Roster: roster,
+    Timesheet_InputList: inputs,
+    TableOriginals: {
+      ...previous.TableOriginals,
+      Timesheet_Roster: baselineRoster,
+      Timesheet_InputList: baselineInputs.some(row => row.id === input.id) ? baselineInputs
+        : [...baselineInputs, inputs.find(row => row.id === input.id)!],
+    },
   };
 }

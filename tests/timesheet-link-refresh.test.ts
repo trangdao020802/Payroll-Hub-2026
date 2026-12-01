@@ -73,6 +73,7 @@ test("refresh uses Settings sync for only missing links, handles file-only sourc
     ] });
     assert.equal(url, "/api/gs-export");
     assert.equal(init?.cache, "no-store");
+    assert.equal(JSON.parse(String(init?.body)).strictRoster, true);
     const source = JSON.parse(String(init?.body)).url;
     requests.push(source);
     if (failing && source === "missing-link") return Response.json({ error: "Access denied" }, { status: 403 });

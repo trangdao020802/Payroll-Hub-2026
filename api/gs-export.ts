@@ -150,7 +150,8 @@ export default async function handler(req: any, res: any) {
     return;
   }
 
-  const { url } = req.body;
+  const { url, strictRoster: strictRosterRequested } = req.body;
+  const strictRoster = strictRosterRequested === true;
   console.log(`[API] gs-export called for: ${url}`);
   try {
     if (!url || typeof url !== "string") {
@@ -166,6 +167,9 @@ export default async function handler(req: any, res: any) {
     const hasCredentialConfig = hasEnvCreds || fs.existsSync(credsPath);
     
     // Handle Published to Web URLs (2PACX-...)
+    if (strictRoster && url.includes("docs.google.com/spreadsheets/d/e/")) {
+      throw new Error("Timesheet cần link Google Sheets gốc, không dùng bản Published to web có thể cập nhật chậm.");
+    }
     if (url.includes("docs.google.com/spreadsheets/d/e/")) {
       const pubMatch = url.match(/\/d\/e\/([a-zA-Z0-9-_]{20,})/);
       if (pubMatch) {
@@ -228,10 +232,10 @@ export default async function handler(req: any, res: any) {
       }
     }
 
-    if (!responseOk && hasExplicitGid) {
+    if (!responseOk && hasExplicitGid && (!strictRoster || !hasCredentialConfig)) {
       try {
         console.log(`[API] Attempting public fetch for: ${exportUrl}`);
-        const response = await fetchWithRetry(exportUrl);
+        const response = await fetchWithRetry(strictRoster ? `${exportUrl}&_ts=${Date.now()}` : exportUrl);
         if (response.ok) {
           csvText = await response.text();
           responseOk = true;
@@ -325,6 +329,9 @@ export default async function handler(req: any, res: any) {
                   (sheet) => String(sheet.properties?.sheetId ?? "") === gid,
                 )
               : undefined;
+            if (strictRoster && hasExplicitGid && !sheetByExplicitGid) {
+              throw new Error("Không tìm thấy tab có GID được chỉ định.");
+            }
             const rankedRosterSheets = sheetsList
               .map((sheet) => ({
                 sheet,
@@ -385,6 +392,9 @@ export default async function handler(req: any, res: any) {
               valueRenderOption: 'FORMATTED_VALUE',
             });
             const rows = valuesRes.data.values || [];
+            if (strictRoster && !looksLikeRosterValues(rows)) {
+              throw new Error("Tab nguồn không có tiêu đề Roster hợp lệ; dữ liệu cũ được giữ lại.");
+            }
             
             // Convert 2D array to CSV
             csvText = rows.map(row => 
@@ -399,6 +409,8 @@ export default async function handler(req: any, res: any) {
             
             responseOk = true;
           } catch (sheetErr: any) {
+            // Drive CSV export can silently select the first tab instead of the requested roster.
+            if (strictRoster) throw sheetErr;
             console.warn("[API] Failed fetching via Sheets API, falling back to Drive export:", sheetErr.message);
             // Fallback to Drive export
             const resDrive = await drive.files.export({
@@ -499,6 +511,9 @@ export default async function handler(req: any, res: any) {
       throw new Error("Không thể tải Google Sheet.");
     }
 
+    if (strictRoster && !looksLikeRosterValues(parseCsvPreview(csvText))) {
+      throw new Error("Không xác minh được dữ liệu Roster từ Google Sheets; giữ dữ liệu cũ.");
+    }
     if (looksLikeHtmlPayload(csvText)) {
       throw new Error(
         "Google Sheet trả về trang HTML thay vì dữ liệu. Vui lòng kiểm tra quyền chia sẻ file.",

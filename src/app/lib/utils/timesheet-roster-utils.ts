@@ -241,11 +241,16 @@ export function replaceTimesheetRosterRows<T extends RosterRow>(
     sourceRowIds: Iterable<unknown>;
     targetL07?: unknown;
     targetAeCode?: unknown;
+    sourceFileNames?: Iterable<unknown>;
+    protectedSourceRowIds?: Iterable<unknown>;
   },
 ): T[] {
   const sourceRowIds = new Set(
     Array.from(options.sourceRowIds, (value) => String(value ?? "")).filter(Boolean),
   );
+  const protectedIds = new Set(Array.from(options.protectedSourceRowIds || [], value => String(value ?? "")).filter(Boolean));
+  const fileKey = (value: unknown) => normalizeText(String(value ?? "").replace(/\.(xlsx?|xls|csv|gsheet|txt)$/i, ""));
+  const sourceFiles = new Set(Array.from(options.sourceFileNames || [], fileKey).filter(Boolean));
   const targetCenters = new Set(
     [options.targetL07, options.targetAeCode]
       .map((value) => mapL07(String(value ?? "").trim()))
@@ -259,7 +264,12 @@ export function replaceTimesheetRosterRows<T extends RosterRow>(
   const uniqueIncoming = dedupeTimesheetRosterRows(incomingRows);
   const incomingKeys = new Set(uniqueIncoming.map(getTimesheetRosterBusinessKey));
   const retainedRows = existingRows.filter((row) => {
-    if (sourceRowIds.has(String(row._rowId ?? ""))) return false;
+    const owner = String(row._rowId ?? "");
+    if (sourceRowIds.has(owner)) return false;
+    // A different configured source can legitimately contain a cross-center
+    // allocation. Do not erase that source's own rows during this refresh.
+    if (protectedIds.has(owner)) return !incomingKeys.has(getTimesheetRosterBusinessKey(row));
+    if (sourceFiles.has(fileKey(row._sourceFile))) return false;
     const rowCenter = getCanonicalTimesheetCenter(row);
     if (rowCenter && targetCenters.has(rowCenter)) return false;
     return !incomingKeys.has(getTimesheetRosterBusinessKey(row));

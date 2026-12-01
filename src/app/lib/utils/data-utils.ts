@@ -773,8 +773,9 @@ export async function fetchGoogleSheetAsFile(
   url: string,
   name: string,
   timeoutMs = 90_000,
+  strictRoster = false,
 ): Promise<File> {
-  return withDeadline(signal => downloadGoogleSheet(url, name, signal),
+  return withDeadline(signal => downloadGoogleSheet(url, name, signal, strictRoster),
     "Tải Google Sheet quá lâu. Dữ liệu cũ được giữ nguyên; vui lòng thử cập nhật lại link.", timeoutMs);
 }
 
@@ -782,6 +783,7 @@ async function downloadGoogleSheet(
   url: string,
   name: string,
   signal: AbortSignal,
+  strictRoster: boolean,
 ): Promise<File> {
   const sourceUrl = String(url || "").trim();
   if (!sourceUrl) {
@@ -796,7 +798,7 @@ async function downloadGoogleSheet(
       method: "POST",
       cache: "no-store",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url: sourceUrl }),
+      body: JSON.stringify({ url: sourceUrl, ...(strictRoster ? { strictRoster: true } : {}) }),
       signal,
     });
   } catch (err: unknown) {
@@ -865,7 +867,7 @@ async function downloadGoogleSheet(
     directUrl = `https://docs.google.com/spreadsheets/d/${dMatch[1]}/export?format=csv&gid=${gid}`;
   }
 
-  if (directUrl) {
+  if (directUrl && !strictRoster) {
     try {
       const directRes = await fetch(directUrl, { signal, cache: "no-store" });
       if (directRes.ok) {

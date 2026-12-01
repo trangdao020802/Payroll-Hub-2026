@@ -363,3 +363,33 @@ test("the Timesheet worker waits for each chunk acknowledgement and returns ever
   assert.equal(received, count);
   assert.equal(total, count * 2 * 20000);
 });
+
+test("live roster refresh removes obsolete sessions from current and reset baselines, including legacy file aliases", () => {
+  const input = { id: "vqn", l07: "HN0007.VQN", url: "sheet", fileName: "VQ Roster.xlsx" };
+  const otherInput = { id: "other", l07: "HN0027.OPK", url: "other" };
+  const base = { ma_nv: "TEST001", ngay: "21/10/2026", l07: "HN0007.VQN" };
+  const removed = { ...base, _rowId: "old-import", _sourceFile: "VQ Roster.csv",
+    l07: "UNKNOWN", type: "Support EC", gio_vao: "16:30", gio_ra: "21:30", duration: 5 };
+  const retained = { ...base, _rowId: "other", type: "Support EC", gio_vao: "08:00", gio_ra: "09:00", duration: 1 };
+  const fresh = [
+    ["17:40", "17:55"], ["19:25", "19:35"], ["19:35", "21:05"], ["21:05", "21:20"],
+  ].map(([gio_vao, gio_ra]) => ({ ...base, _rowId: "vqn", type: "In-class ATLS", gio_vao, gio_ra }));
+  const data = { ...INITIAL_APP_DATA, Timesheet_InputList: [input, otherInput],
+    Timesheet_Roster: [removed, retained],
+    TableOriginals: { Timesheet_Roster: [removed, retained], Timesheet_InputList: [input, otherInput] } };
+  const next = applyTimesheetLinkResult(data, input, fresh, { url: "sheet", fileName: "VQ Roster.csv", date: "now" });
+  assert.deepEqual(next.Timesheet_Roster, [retained, ...fresh]);
+  assert.deepEqual(next.TableOriginals?.Timesheet_Roster, [retained, ...fresh]);
+  assert.equal(next.Timesheet_InputList[0].count, 4);
+});
+
+test("strict roster request never falls back to a different Google tab after server failure", async (t) => {
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    requests.push(url);
+    assert.equal(JSON.parse(String(init?.body)).strictRoster, true);
+    return Response.json({ error: "Roster unavailable" }, { status: 503 });
+  });
+  await assert.rejects(fetchGoogleSheetAsFile("https://docs.google.com/spreadsheets/d/abcdefghijklmnop/edit", "Roster", 1000, true), /Roster unavailable/);
+  assert.deepEqual(requests, ["/api/gs-export"]);
+});
