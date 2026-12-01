@@ -1,7 +1,5 @@
 /* eslint-disable */
 import {
-  parseAnyDate,
-  toVietnamDateString,
   formatTime12Hour,
   normalizeId,
   getVal,
@@ -16,6 +14,7 @@ import {
 } from "../lib/utils/center-utils";
 import { resolveL07Logic } from "../lib/utils/l07-resolver";
 import { dedupeTimesheetRosterRows } from "../lib/utils/timesheet-roster-utils";
+import { getTimesheetRosterDateKey, ROSTER_DATE_FIELDS } from "../lib/utils/timesheet-roster-date";
 import { getRosterSourceKey, getTimesheetChargeToCenter } from "../lib/utils/timesheet-edits";
 import {
   DEFAULT_SALARY_SCALES,
@@ -39,7 +38,6 @@ export function calculateTimesheet(params: any, sourceCache?: TimesheetSourceCac
       fromDateStr,
       toDateStr,
       appData,
-      preferredYear,
       checkTAsMap,
       classSizeMap,
       TASK_COLUMNS,
@@ -99,8 +97,7 @@ export function calculateTimesheet(params: any, sourceCache?: TimesheetSourceCac
   );
 
   const academicFieldSet = new Set(ACADEMIC_FIELDS);
-  const dateCache = new Map<string, Date | null>();
-  const dateStringCache = new Map<string, string>();
+  const dateCache = new Map<unknown, string>();
   const centerInfoCache = new Map<string, any>();
 
   const getSalaryRate = (id: string, name: string) => {
@@ -141,35 +138,13 @@ export function calculateTimesheet(params: any, sourceCache?: TimesheetSourceCac
     const configuredInput = inputListLookup.get(t._rowId) as any;
     const configuredL07 = String(configuredInput?.l07 || "").trim();
     const configuredAeCode = String(configuredInput?.aeCode || "").trim();
-    const rawDateVal = getVal(t, [
-      "date", "ngay", "ngày", "tk_date", "session date", "sessiondate",
-      "ngày học", "date of class", "scheduledate", "ngày làm việc",
-      "thời gian", "kỳ", "ngày trực", "ngày tháng",
-    ]);
-    const dateKey = `${String(rawDateVal)}_${preferredYear}`;
-    let rawDate = dateCache.get(dateKey);
-    if (rawDate === undefined) {
-      rawDate = parseAnyDate(rawDateVal, preferredYear);
-      dateCache.set(dateKey, rawDate);
+    const rawDateVal = getVal(t, ROSTER_DATE_FIELDS);
+    let rawDateStr = dateCache.get(rawDateVal);
+    if (rawDateStr === undefined) {
+      rawDateStr = getTimesheetRosterDateKey(rawDateVal);
+      dateCache.set(rawDateVal, rawDateStr);
     }
-    
-    let rawDateStr = "";
-    if (rawDate) {
-      rawDateStr = dateStringCache.get(dateKey) || "";
-      if (!rawDateStr) {
-        rawDateStr = toVietnamDateString(rawDate);
-        dateStringCache.set(dateKey, rawDateStr);
-      }
-
-      if (fromDateStr && rawDateStr < fromDateStr) {
-        return;
-      }
-      if (toDateStr && rawDateStr > toDateStr) {
-        return;
-      }
-    } else {
-      rawDateStr = fromDateStr || "2026-01-01";
-    }
+    if (!rawDateStr || (fromDateStr && rawDateStr < fromDateStr) || (toDateStr && rawDateStr > toDateStr)) return;
 
     const rawEid = String(getVal(t, ["id", "id number", "teacher id", "emp id", "mã nv", "manv", "id nv", "mã nhân viên", "staff id", "staff code", "emp code", "employee code", "mã nhân sự"]) || "").trim();
     const rawName = String(getVal(t, ["full name", "name", "teacher name", "tên", "họ và tên", "họ tên", "nhân viên", "tên nhân viên", "giáo viên", "staff name"]) || "").trim();

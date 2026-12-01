@@ -1,5 +1,6 @@
 import { getBusinessFromL07, resolveSummerBonusCenterL07 } from "./center-utils";
-import { getVal, parseAnyDate, toVietnamDateString } from "./data-utils";
+import { getVal } from "./data-utils";
+import { getTimesheetRosterDateKey, ROSTER_DATE_FIELDS } from "./timesheet-roster-date";
 
 export interface TimesheetLinkInput {
   id: string;
@@ -21,12 +22,6 @@ export interface TimesheetCoverageDateRange {
 }
 
 export const CENTER_COVERAGE_BATCH_ROWS = 750;
-
-const ROSTER_DATE_FIELDS = [
-  "date", "ngay", "ngày", "tk_date", "session date", "sessiondate",
-  "ngày học", "date of class", "scheduledate", "ngày làm việc",
-  "thời gian", "kỳ", "ngày trực", "ngày tháng",
-];
 
 export function normalizeTimesheetL07(value: unknown): string {
   const text = String(value ?? "").trim().toUpperCase().replace(/\s+/g, " ");
@@ -78,7 +73,7 @@ function* scanMissingTimesheetCenters(
     inputs.forEach((input) => {
       [input.id, ...(input.legacyRowIds || [])].forEach((id) => inputById.set(id, input));
     });
-    const dateCache = new Map<unknown, string | null>();
+    const dateCache = new Map<unknown, string>();
     for (const row of source.rows) {
       if (eligibleOrUnknownDate.size === candidates.size) break;
       if (++batchRows % CENTER_COVERAGE_BATCH_ROWS === 0) yield;
@@ -91,13 +86,12 @@ function* scanMissingTimesheetCenters(
       if (!centers.length) continue;
       const rawDate = getVal(row, ROSTER_DATE_FIELDS);
       if (!dateCache.has(rawDate)) {
-        const date = parseAnyDate(rawDate, source.preferredYear);
-        dateCache.set(rawDate, date ? toVietnamDateString(date) : null);
+        dateCache.set(rawDate, getTimesheetRosterDateKey(rawDate));
       }
       const date = dateCache.get(rawDate);
       const excluded = date && ((source.from && date < source.from) || (source.to && date > source.to));
       // An unreadable date does not prove that a center was removed by the
-      // time filter. The calculation worker also retains rows with no date.
+      // time filter. Keep its source eligible for a refresh.
       const target = excluded ? outsideTimeRange : eligibleOrUnknownDate;
       centers.forEach((l07) => target.add(l07));
     }

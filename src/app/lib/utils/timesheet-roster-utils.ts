@@ -1,4 +1,5 @@
 import { getCenterInfoByL07, mapL07 } from "./center-utils";
+import { getTimesheetRosterDateKey, ROSTER_DATE_FIELDS } from "./timesheet-roster-date";
 
 type RosterRow = Record<string, unknown>;
 // Imported rows are immutable between syncs. Cache their normalized identities
@@ -52,22 +53,6 @@ function rosterFieldReader(row: RosterRow) {
     }
     return "";
   };
-}
-
-function normalizeDate(value: unknown): string {
-  if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    return value.toISOString().slice(0, 10).replace(/-/g, "");
-  }
-  const source = normalizeText(value).replace(/^[A-Z]{3,4}\s+/, "");
-  const ymd = source.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})/);
-  if (ymd) {
-    return `${ymd[1]}${ymd[2].padStart(2, "0")}${ymd[3].padStart(2, "0")}`;
-  }
-  const dmy = source.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
-  if (dmy) {
-    return `${dmy[3]}${dmy[2].padStart(2, "0")}${dmy[1].padStart(2, "0")}`;
-  }
-  return source.replace(/[^A-Z0-9]/g, "");
 }
 
 function normalizeTime(value: unknown): string {
@@ -134,9 +119,8 @@ export function getTimesheetRosterBusinessKey(row: RosterRow): string {
   const employee = normalizeText(readField([
     "ma_nv", "employeeId", "ID Number", "Mã NV", "Teacher ID", "Emp ID",
   ]));
-  const date = normalizeDate(readField([
-    "ngay", "date", "Date", "Ngày", "TK_Date", "Session Date",
-  ]));
+  const rawDate = readField(ROSTER_DATE_FIELDS);
+  const date = getTimesheetRosterDateKey(rawDate).replace(/-/g, "") || normalizeText(rawDate);
   const from = normalizeTime(readField([
     "gio_vao", "from", "From", "Start", "Start Time",
   ]));
