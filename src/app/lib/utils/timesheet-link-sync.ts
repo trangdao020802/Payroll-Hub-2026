@@ -46,7 +46,7 @@ export function getTimesheetLinkReplacementOptions(
 ): Parameters<typeof replaceTimesheetRosterRows>[2] {
   const targetL07 = normalizeTimesheetL07(input.l07);
   const sameCenter = data.Timesheet_InputList.filter(row =>
-    row.id === input.id || normalizeTimesheetL07(row.l07) === targetL07);
+    row.id === input.id || (!!targetL07 && normalizeTimesheetL07(row.l07) === targetL07));
   const otherCenters = data.Timesheet_InputList.filter(row => !sameCenter.includes(row));
   return {
     sourceRowIds: new Set([input.id, ...(input.legacyRowIds || []),
