@@ -42,7 +42,7 @@ export function useTimesheetLinkSync() {
       let step = "Tải Google Sheet";
       try {
         const source = await resolveTimesheetLink({ ...input, url: urlOverride || input.url });
-        const file = await fetchGoogleSheetAsFile(source.url, input.sheetName || "Sheet1");
+        const file = await fetchGoogleSheetAsFile(source.url, input.sheetName || "Sheet1", { rosterDates: true });
         if (!file) throw new Error("Không lấy được nội dung file.");
         step = "Đọc dữ liệu Roster";
         const parsed = await parseExcelInWorker(file, { fileId: id, mode: "roster" });

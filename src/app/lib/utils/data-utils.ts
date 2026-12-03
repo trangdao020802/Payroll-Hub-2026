@@ -1,4 +1,5 @@
 import { withDeadline } from "../cloud/deadline";
+import { googleRosterWorkbookUrl } from "./roster-spreadsheet";
 
 export function parseMoneyToNumber(val: unknown): number {
   if (typeof val === "number") return Number.isFinite(val) ? val : 0;
@@ -453,6 +454,7 @@ export function parseTimeStrToHours(timeValue: unknown): number {
 }
 export async function getExcelFileBuffer(
   file: File,
+  rosterDates = false,
 ): Promise<{ buffer: ArrayBuffer; name: string }> {
   if (!file) {
     throw new Error("Không tìm thấy thông tin file để đọc.");
@@ -500,7 +502,7 @@ export async function getExcelFileBuffer(
 
     if (source) {
       try {
-        const downloadedFile = await fetchGoogleSheetAsFile(source, file.name);
+        const downloadedFile = await fetchGoogleSheetAsFile(source, file.name, { rosterDates });
         return {
           buffer: await downloadedFile.arrayBuffer(),
           name: downloadedFile.name,
@@ -772,9 +774,10 @@ export function generateUUID(): string { return Math.random().toString(); }
 export async function fetchGoogleSheetAsFile(
   url: string,
   name: string,
-  timeoutMs = 90_000,
+  options: number | { rosterDates?: boolean; timeoutMs?: number } = {},
 ): Promise<File> {
-  return withDeadline(signal => downloadGoogleSheet(url, name, signal),
+  const { rosterDates = false, timeoutMs = 90_000 } = typeof options === "number" ? { timeoutMs: options } : options;
+  return withDeadline(signal => downloadGoogleSheet(url, name, signal, rosterDates),
     "Tải Google Sheet quá lâu. Dữ liệu cũ được giữ nguyên; vui lòng thử cập nhật lại link.", timeoutMs);
 }
 
@@ -782,6 +785,7 @@ async function downloadGoogleSheet(
   url: string,
   name: string,
   signal: AbortSignal,
+  rosterDates: boolean,
 ): Promise<File> {
   const sourceUrl = String(url || "").trim();
   if (!sourceUrl) {
@@ -796,7 +800,7 @@ async function downloadGoogleSheet(
       method: "POST",
       cache: "no-store",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url: sourceUrl }),
+      body: JSON.stringify({ url: sourceUrl, ...(rosterDates && { rosterDates: true }) }),
       signal,
     });
   } catch (err: unknown) {
@@ -857,7 +861,9 @@ async function downloadGoogleSheet(
   const pubMatch = sourceUrl.match(/\/d\/e\/([a-zA-Z0-9-_]{20,})/);
   let directUrl = "";
 
-  if (pubMatch) {
+  if (rosterDates) {
+    directUrl = googleRosterWorkbookUrl(sourceUrl);
+  } else if (pubMatch) {
     directUrl = `https://docs.google.com/spreadsheets/d/e/${pubMatch[1]}/pub?output=csv`;
   } else if (dMatch) {
     const gidMatch = sourceUrl.match(/[#&?]gid=([0-9]+)/);
@@ -872,11 +878,12 @@ async function downloadGoogleSheet(
         const fileBlob = await directRes.blob();
         if (fileBlob.size && !looksLikeHtmlPayload(await fileBlob.slice(0, 2048).text())) {
           const requestedName = String(name || "GoogleSheet").trim();
-          const finalName = requestedName.toLowerCase().endsWith(".csv")
-            ? requestedName
-            : requestedName.replace(/\.(xlsx?|xls|gsheet|txt)$/i, "") + ".csv";
+          if (rosterDates && await fileBlob.slice(0, 2).text() !== "PK") {
+            throw new Error("Google Sheets chưa trả về bảng tính gốc.");
+          }
+          const finalName = requestedName.replace(/\.(xlsx?|gsheet|csv|txt)$/i, "") + (rosterDates ? ".xlsx" : ".csv");
           return new File([fileBlob], finalName, {
-            type: "text/csv;charset=utf-8",
+            type: rosterDates ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "text/csv;charset=utf-8",
           });
         }
       }

@@ -108,6 +108,10 @@ app.get("/api/supabase-config", (req, res) => {
 });
 
 app.post("/api/gs-export", async (req, res) => {
+  if (req.body?.rosterDates === true) {
+    const { default: exportSheet } = await import("./api/gs-export");
+    return exportSheet(req, res);
+  }
   const { url } = req.body;
   console.log(`[API] gs-export called for: ${url}`);
   let serviceAccountEmail = "email của bạn";

@@ -2,6 +2,7 @@
 import * as XLSX from "xlsx";
 import { csvParseRows } from "d3";
 import { mapExcelRosterRow } from "../lib/utils/roster-row-utils";
+import { isRosterDateHeader, spreadsheetDayKey } from "../lib/utils/roster-spreadsheet";
 import { mapL07 } from '../lib/utils/center-utils';
 import {
   createStableTimesheetRowId,
@@ -11,6 +12,10 @@ import {
 
 export type ExcelDataKind = "roster" | "salary" | "staff" | "cache" | "raw";
 export type ExcelParseMode = "auto" | "roster" | "raw";
+
+// SheetJS exposes SSF as a named export in the browser and on the CommonJS
+// default export under Node.
+const sheetFormats = XLSX.SSF ?? Reflect.get(XLSX, "default").SSF;
 
 export interface ExcelParseResult {
   kind: ExcelDataKind;
@@ -121,6 +126,7 @@ function isMktLocalNorthFileName(fileName: string): boolean {
 export function parseExcelData(
   fileBuffer: ArrayBuffer,
   fileName: string,
+  mode: ExcelParseMode = "auto",
 ): Record<string, unknown>[] {
   const name = fileName || "unknown.xlsx";
   if (!fileBuffer) throw new Error("No file data provided to worker.");
@@ -139,7 +145,8 @@ export function parseExcelData(
       })
     : XLSX.read(fileBuffer, {
         type: "array",
-        cellDates: true,
+        cellDates: mode === "raw",
+        cellNF: mode !== "raw",
         raw: true,
         dense: true,
       });
@@ -177,7 +184,7 @@ export function parseExcelData(
     const previewRows = XLSX.utils.sheet_to_json<any[]>(worksheet, {
       header: 1,
       defval: "",
-      blankrows: false,
+      blankrows: !isCsv && mode !== "raw",
       raw: false,
       range: previewRange,
     });
@@ -208,6 +215,28 @@ export function parseExcelData(
     }
 
     if (headerRowIndex === -1 && workbook.SheetNames.length > 1) continue;
+
+    if (!isCsv && mode !== "raw" && decodedRange && headerRowIndex >= 0) {
+      const header = previewRows[headerRowIndex];
+      const isRoster = mode === "roster" ||
+        classifyRows([Object.fromEntries(header.map(key => [key, ""]))], name) === "roster";
+      // Preserve displayed text for IDs, hours and notes. Only typed dates in
+      // the Roster date column need their underlying day before sheet_to_json.
+      if (isRoster) {
+        const date1904 = workbook.Workbook?.WBProps?.date1904 === true;
+        header.forEach((key, index) => {
+          if (!isRosterDateHeader(key)) return;
+          const column = decodedRange.s.c + index;
+          for (let r = decodedRange.s.r + headerRowIndex + 1; r <= decodedRange.e.r; r++) {
+            const cell: XLSX.CellObject | undefined = worksheet[r]?.[column];
+            if (cell?.t !== "n" || typeof cell.v !== "number" ||
+                typeof cell.z !== "string" || !sheetFormats.is_date(cell.z)) continue;
+            const day = spreadsheetDayKey(cell.v, date1904);
+            if (day) cell.w = day;
+          }
+        });
+      }
+    }
 
     const parsedRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(
       worksheet,
@@ -481,7 +510,7 @@ if (typeof window === "undefined" && typeof self !== "undefined") {
           result = finishRosterRows([first.value, ...rest], sourceId);
         }
       }
-      result ??= prepareExcelResult(parseExcelData(fileBuffer, fileName), fileName, fileId, mode);
+      result ??= prepareExcelResult(parseExcelData(fileBuffer, fileName, mode), fileName, fileId, mode);
       if (event.data.resultBackpressure) {
         startOutput(requestId, result.kind, resultChunks(result.rows));
       } else {

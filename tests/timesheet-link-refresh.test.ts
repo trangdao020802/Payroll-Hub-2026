@@ -46,7 +46,7 @@ test("refresh uses Settings sync for only missing links, handles file-only sourc
           ` : `
             import { parseExcelData, prepareExcelResult } from './src/app/workers/excelParser.worker';
             export async function parseExcelInWorker(file, options) {
-              const rows = parseExcelData(await file.arrayBuffer(), file.name);
+              const rows = parseExcelData(await file.arrayBuffer(), file.name, options.mode);
               return prepareExcelResult(rows, file.name, options.fileId, options.mode);
             }
           `,
@@ -73,6 +73,7 @@ test("refresh uses Settings sync for only missing links, handles file-only sourc
     ] });
     assert.equal(url, "/api/gs-export");
     assert.equal(init?.cache, "no-store");
+    assert.equal(JSON.parse(String(init?.body)).rosterDates, true);
     const source = JSON.parse(String(init?.body)).url;
     requests.push(source);
     if (failing && source === "missing-link") return Response.json({ error: "Access denied" }, { status: 403 });

@@ -1,10 +1,6 @@
 import { parseAnyDate, toVietnamDateString } from "./data-utils";
-
-export const ROSTER_DATE_FIELDS = [
-  "date", "ngay", "ngày", "tk_date", "session date", "sessiondate",
-  "ngày học", "date of class", "scheduledate", "ngày làm việc",
-  "thời gian", "kỳ", "ngày trực", "ngày tháng",
-];
+import { spreadsheetDayKey } from "./roster-spreadsheet";
+export { ROSTER_DATE_FIELDS } from "./roster-spreadsheet";
 
 /** Calendar day in a Roster cell, independent of the selected payroll period. */
 export function getTimesheetRosterDateKey(value: unknown): string {
@@ -26,8 +22,7 @@ export function getTimesheetRosterDateKey(value: unknown): string {
       return "";
     }
   }
+  if (typeof source === "number") return spreadsheetDayKey(source);
   const date = parseAnyDate(source);
-  if (!date) return "";
-  // Spreadsheet serials count calendar days from a UTC epoch.
-  return typeof source === "number" ? date.toISOString().slice(0, 10) : toVietnamDateString(date);
+  return date ? toVietnamDateString(date) : "";
 }

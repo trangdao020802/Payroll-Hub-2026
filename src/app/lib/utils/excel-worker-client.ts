@@ -115,7 +115,7 @@ export const parseExcelInWorker = async (
   file: File,
   options: { fileId?: string; mode?: ExcelParseMode; timeoutMs?: number } = {},
 ): Promise<ExcelParseResult> => {
-  const { buffer, name } = await getExcelFileBuffer(file);
+  const { buffer, name } = await getExcelFileBuffer(file, options.mode !== "raw");
   const requestId = generateUUID();
   const worker = getExcelWorker();
 

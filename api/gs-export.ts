@@ -1,7 +1,32 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import path from "path";
 import fs from "fs";
-import { google } from "googleapis";
+import { google, type sheets_v4 } from "googleapis";
+import { googleRosterWorkbookUrl, isRosterDateHeader, spreadsheetDayKey } from "../src/app/lib/utils/roster-spreadsheet.js";
+
+const workbookType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+// Use a single grid snapshot. Joining two reads by row number can attach a
+// shift to the wrong day if a user inserts or sorts rows during the export.
+export function rosterGridValues(rows: sheets_v4.Schema$RowData[]): string[][] {
+  const dateColumns = new Set<number>();
+  return rows.map(({ values }, rowIndex) => {
+    const cells = values || [];
+    if (rowIndex < 50 && !dateColumns.size && cells.filter(cell => cell.formattedValue?.trim()).length >= 2) {
+      cells.forEach((cell, index) => {
+        if (isRosterDateHeader(cell.formattedValue)) dateColumns.add(index);
+      });
+    }
+    return cells.map((cell, column) => {
+      const serial = cell.effectiveValue?.numberValue;
+      const type = cell.effectiveFormat?.numberFormat?.type;
+      if (dateColumns.has(column) && typeof serial === "number" && (type === "DATE" || type === "DATE_TIME")) {
+        return spreadsheetDayKey(serial) || (cell.formattedValue ?? "");
+      }
+      return cell.formattedValue ?? "";
+    });
+  });
+}
 
 function cleanPrivateKey(key?: string): string | undefined {
   if (!key) return undefined;
@@ -150,7 +175,8 @@ export default async function handler(req: any, res: any) {
     return;
   }
 
-  const { url } = req.body;
+  const { url, rosterDates } = req.body || {};
+  const typedRoster = rosterDates === true;
   console.log(`[API] gs-export called for: ${url}`);
   try {
     if (!url || typeof url !== "string") {
@@ -164,9 +190,29 @@ export default async function handler(req: any, res: any) {
       process.env.GOOGLE_CLIENT_EMAIL && process.env.GOOGLE_PRIVATE_KEY,
     );
     const hasCredentialConfig = hasEnvCreds || fs.existsSync(credsPath);
+    const published = url.includes("docs.google.com/spreadsheets/d/e/");
+    const gidMatch = url.match(/[#&?]gid=([0-9]+)/);
+    const hasExplicitGid = Boolean(gidMatch);
+
+    // A public CSV has already lost the cell type and date ordering.
+    if (typedRoster && (published || hasExplicitGid || !hasCredentialConfig)) {
+      const workbookUrl = googleRosterWorkbookUrl(url);
+      if (!workbookUrl) return res.status(400).json({ error: "Invalid Google Sheet URL" });
+      try {
+        const response = await fetchWithRetry(workbookUrl);
+        if (!response.ok) throw new Error(`Google Sheets HTTP ${response.status}`);
+        const bytes = Buffer.from(await response.arrayBuffer());
+        if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new Error("Google Sheets chưa trả về bảng tính gốc.");
+        res.setHeader("Content-Type", workbookType);
+        return res.send(bytes);
+      } catch (error) {
+        if (published || !hasCredentialConfig) throw error;
+        // A private link with a gid still needs the authenticated sheet lookup.
+      }
+    }
     
     // Handle Published to Web URLs (2PACX-...)
-    if (url.includes("docs.google.com/spreadsheets/d/e/")) {
+    if (!typedRoster && published) {
       const pubMatch = url.match(/\/d\/e\/([a-zA-Z0-9-_]{20,})/);
       if (pubMatch) {
         const pubId = pubMatch[1];
@@ -200,19 +246,14 @@ export default async function handler(req: any, res: any) {
 
     if (!spreadsheetId) return res.status(400).json({ error: "Invalid Google Sheet URL" });
     
-    let gid = "0";
-    const gidMatch = url.match(/[#&?]gid=([0-9]+)/);
-    const hasExplicitGid = Boolean(gidMatch);
-    if (gidMatch) {
-      gid = gidMatch[1];
-    }
+    const gid = gidMatch?.[1] ?? "0";
 
     const exportUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${gid}`;
     
     let responseOk = false;
     let csvText = "";
 
-    if (!hasExplicitGid && !hasCredentialConfig) {
+    if (!typedRoster && !hasExplicitGid && !hasCredentialConfig) {
       const publicRoster = await fetchPublicRosterCsv(spreadsheetId);
       if (publicRoster) {
         csvText = publicRoster.csvText;
@@ -228,7 +269,7 @@ export default async function handler(req: any, res: any) {
       }
     }
 
-    if (!responseOk && hasExplicitGid) {
+    if (!typedRoster && !responseOk && hasExplicitGid) {
       try {
         console.log(`[API] Attempting public fetch for: ${exportUrl}`);
         const response = await fetchWithRetry(exportUrl);
@@ -315,7 +356,7 @@ export default async function handler(req: any, res: any) {
         if (isSpreadsheet) {
           try {
             const sheets = google.sheets({ version: 'v4', auth: client as any });
-            const ss = await sheets.spreadsheets.get({ spreadsheetId });
+            const ss = await sheets.spreadsheets.get({ spreadsheetId, fields: "sheets(properties(sheetId,title))" });
             const sheetsList = ss.data.sheets || [];
             
             console.log(`[API] Sheets found in ${fileMetadata.name || spreadsheetId}:`, sheetsList.map(s => s.properties?.title));
@@ -325,6 +366,9 @@ export default async function handler(req: any, res: any) {
                   (sheet) => String(sheet.properties?.sheetId ?? "") === gid,
                 )
               : undefined;
+            if (typedRoster && hasExplicitGid && !sheetByExplicitGid) {
+              throw new Error(`Không tìm thấy sheet có gid=${gid}.`);
+            }
             const rankedRosterSheets = sheetsList
               .map((sheet) => ({
                 sheet,
@@ -379,12 +423,21 @@ export default async function handler(req: any, res: any) {
 
             // Fetch values using Sheets API and convert to CSV to ensure perfect export of correct sheet
             const escapedSheetTitle = sheetTitle.replace(/'/g, "''");
-            const valuesRes = await sheets.spreadsheets.values.get({
-              spreadsheetId,
-              range: `'${escapedSheetTitle}'`,
-              valueRenderOption: 'FORMATTED_VALUE',
-            });
-            const rows = valuesRes.data.values || [];
+            const range = `'${escapedSheetTitle}'`;
+            let rows: unknown[][];
+            if (typedRoster) {
+              const grid = await sheets.spreadsheets.get({
+                spreadsheetId,
+                ranges: [range],
+                fields: "sheets(data(rowData(values(formattedValue,effectiveValue(numberValue),effectiveFormat(numberFormat(type))))))",
+              });
+              rows = rosterGridValues(grid.data.sheets?.[0]?.data?.[0]?.rowData || []);
+            } else {
+              const valuesRes = await sheets.spreadsheets.values.get({
+                spreadsheetId, range, valueRenderOption: "FORMATTED_VALUE",
+              });
+              rows = valuesRes.data.values || [];
+            }
             
             // Convert 2D array to CSV
             csvText = rows.map(row => 
@@ -399,6 +452,9 @@ export default async function handler(req: any, res: any) {
             
             responseOk = true;
           } catch (sheetErr: any) {
+            // Drive CSV loses date types and its full-workbook export could
+            // include unrelated private tabs. Keep the old Roster on failure.
+            if (typedRoster) throw sheetErr;
             console.warn("[API] Failed fetching via Sheets API, falling back to Drive export:", sheetErr.message);
             // Fallback to Drive export
             const resDrive = await drive.files.export({
