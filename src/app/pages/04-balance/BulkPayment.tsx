@@ -5,7 +5,15 @@ import { registerTableExport } from "../../lib/utils/table-excel";
 import { getDeductionContribution } from "../../lib/utils/reconciliation-sync";
 import { aggregateAdjustmentTotals } from "../../lib/utils/adjustment-summary";
 import { downloadTransactionBankExport } from "../../lib/utils/excel-export";
-import { PROVINCE_COLUMN, createTransactionProvinceResolver, insertProvinceColumn } from "../../lib/utils/province";
+import {
+  PROVINCE_COLUMN,
+  TRANSACTION_AMOUNT_COLUMN,
+  createTransactionProvinceResolver,
+  createTransactionProvinceSplitter,
+  insertProvinceColumn,
+  provinceForRow,
+  splitTransactionRowByProvince,
+} from "../../lib/utils/province";
 import { createMktRosterProvinceResolver } from "../../lib/utils/pivot-utils";
 import {
   canonicalTransactionHeaders,
@@ -751,13 +759,18 @@ export function BulkPayment({
     [updateAppData, handleClearTransactionFilters],
   );
 
+  const mktRosterProvince = useMemo(
+    () => createMktRosterProvinceResolver(appData.Master_Roster || [], appData.globalMonth || "03.2026"),
+    [appData.Master_Roster, appData.globalMonth],
+  );
+
   const displayBankExportData = useMemo(() => {
     const rows = bankExportData || [];
     const sheet1Rows = grossPay?.data || [];
     const holdRows = appData.Hold_AE?.data || [];
     const resolveProvince = createTransactionProvinceResolver([
       sheet1Rows, holdRows, appData.Bank_North_AE?.data || [],
-    ], createMktRosterProvinceResolver(appData.Master_Roster || [], appData.globalMonth || "03.2026"));
+    ], mktRosterProvince);
 
     return rows.map((row: any) => {
       const canonical = {...withCanonicalTransactionDocumentId(row)};
@@ -801,7 +814,47 @@ export function BulkPayment({
       canonical[PROVINCE_COLUMN] = resolveProvince(canonical);
       return canonical;
     });
-  }, [bankExportData, grossPay, appData.Hold_AE?.data, appData.Bank_North_AE?.data, appData.Master_Roster, appData.globalMonth]);
+  }, [bankExportData, grossPay, appData.Hold_AE?.data, appData.Bank_North_AE?.data, mktRosterProvince]);
+
+  // Table view only: a transfer to someone paid in several provinces shows one
+  // row per province, split by their Gross Pay. The bank file, reconciliation
+  // and counts keep one row per transfer.
+  const { transactionTableRows, splitTransactionSources } = useMemo(() => {
+    const splitByProvince = createTransactionProvinceSplitter(
+      grossPay?.data || [],
+      (row) => provinceForRow(row, mktRosterProvince),
+      appData.globalMonth || "03.2026",
+    );
+    const sources = new Map<string, any>();
+    const rows = displayBankExportData.flatMap((row: any, index: number) => {
+      const key = `${row.id ?? row["Payment Serial Number"] ?? "transaction"}#${index}`;
+      const split = splitTransactionRowByProvince(row, splitByProvince(row), key);
+      if (split.length > 1) sources.set(key, row);
+      return split;
+    });
+    return { transactionTableRows: rows, splitTransactionSources: sources };
+  }, [displayBankExportData, grossPay, mktRosterProvince, appData.globalMonth]);
+
+  const sourceTransaction = useCallback(
+    (row: any) => (row?._provinceSplitOf && splitTransactionSources.get(row._provinceSplitOf)) || row,
+    [splitTransactionSources],
+  );
+  const handleTransactionTableCellChange = useCallback((row: any, colKey: string, value: any) => {
+    const source = sourceTransaction(row);
+    if (source !== row && colKey === TRANSACTION_AMOUNT_COLUMN) {
+      toast.info("Giao dịch này đã tách theo tỉnh theo Gross Pay, nên không sửa được Payment Amount của từng tỉnh.");
+      return;
+    }
+    handleCellChange(source, colKey, value);
+  }, [handleCellChange, sourceTransaction]);
+  const handleTransactionTableDeleteRow = useCallback(
+    (row: any) => setDeleteConfirmTarget({ row: sourceTransaction(row) }),
+    [sourceTransaction],
+  );
+  const handleTransactionTableDeleteRows = useCallback(
+    (rows: any[]) => setDeleteConfirmTarget({ rows: [...new Set(rows.map(sourceTransaction))] }),
+    [sourceTransaction],
+  );
 
   const reconciliationNeedsSync = useMemo(() => {
     const transactionRows = (bankExportData || []).length > 0
@@ -1946,8 +1999,8 @@ export function BulkPayment({
         .map((c) => ({ key: c.key, label: c.label, type: c.type })),
       hiddenColumns: [],
     },
-    rows: displayBankExportData,
-  })), [columns, displayBankExportData]);
+    rows: transactionTableRows,
+  })), [columns, transactionTableRows]);
 
   return (
     <motion.div
@@ -3389,10 +3442,10 @@ export function BulkPayment({
                   <DataTable
                     ref={transactionTableRef}
                     columns={columns}
-                    data={displayBankExportData}
-                    onCellChange={handleCellChange}
-                    onDeleteRow={(row) => setDeleteConfirmTarget({ row })}
-                    onDeleteRows={(rows) => setDeleteConfirmTarget({ rows })}
+                    data={transactionTableRows}
+                    onCellChange={handleTransactionTableCellChange}
+                    onDeleteRow={handleTransactionTableDeleteRow}
+                    onDeleteRows={handleTransactionTableDeleteRows}
                     isEditable={true}
                     externalSearchTerm={searchTerm}
                     onExternalSearchChange={setSearchTerm}

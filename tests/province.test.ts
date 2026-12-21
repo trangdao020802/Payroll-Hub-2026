@@ -14,7 +14,10 @@ import {
 import {
   PROVINCE_BY_L07,
   PROVINCE_COLUMN,
+  TRANSACTION_AMOUNT_COLUMN,
   createTransactionProvinceResolver,
+  createTransactionProvinceSplitter,
+  splitTransactionRowByProvince,
   insertProvinceColumn,
   normalizeProvinceName,
   provinceForL07,
@@ -262,4 +265,70 @@ test("the MKT comparison by province adds up to the Gross Pay and Roster totals"
 test("Gross Pay with no Roster for the employee stays visible as an unresolved province", () => {
   const pivot = buildPivotFromAppData([mktGross("9", "MKT LOCAL NORTH", "MKT LOCAL NORTH", 25000)], [], mktRoster(), MKT_MONTH);
   assert.deepEqual(pivot.mktProvinceReconciliation[MKT_MONTH].provinces[""], { grossPay: 25000, roster: 0 });
+});
+
+// NGUYEN THI MAI HIEN: two contracts in February, one transfer of 1.095.000.
+const HIEN = "027307003710";
+const hienGross = (center: string, amount: number, month = "02.2026") => ({
+  "Tháng báo cáo": month, BU: "AHN", L07: center, CENTER: center, "ID Number": HIEN,
+  "Full name": "NGUYEN THI MAI HIEN", "Bank Account Number": "3346714831", "TOTAL PAYMENT": amount,
+});
+const hienTransfer = (amount: number) => ({
+  id: "t-hien", "Payment Serial Number": 7, "Tháng báo cáo": "02.2026", "Beneficiary Account No.": "3346714831",
+  "Beneficiary Name": "NGUYEN THI MAI HIEN", "Document ID": HIEN, [TRANSACTION_AMOUNT_COLUMN]: amount,
+});
+
+test("a transfer to someone paid in two provinces is split by their Gross Pay", () => {
+  const grossRows = [hienGross("Ham Nghi", 149833), hienGross("Ngo Si Lien", 945167)];
+  const split = createTransactionProvinceSplitter(grossRows, provinceForRow, "02.2026");
+  assert.deepEqual(split(hienTransfer(1095000)), [
+    { province: "HÀ NỘI", amount: 149833 },
+    { province: "BẮC NINH", amount: 945167 },
+  ]);
+  // After a deduction the shares follow the Gross Pay ratio and still add up to the transfer.
+  const reduced = split(hienTransfer(1000000));
+  assert.deepEqual(reduced.map(share => share.province), ["HÀ NỘI", "BẮC NINH"]);
+  assert.equal(reduced.reduce((sum, share) => sum + share.amount, 0), 1000000);
+  assert.deepEqual(reduced.map(share => share.amount), [136834, 863166]);
+  // One province, or no Gross Pay for the person: nothing to split.
+  assert.deepEqual(createTransactionProvinceSplitter([grossRows[1]], provinceForRow, "02.2026")(hienTransfer(945167)), []);
+  assert.deepEqual(split({ ...hienTransfer(1000), "Document ID": "999", "Beneficiary Account No.": "1" }), []);
+  // The transfer's own month wins over other months.
+  const withJanuary = [...grossRows, hienGross("TH0001.TPU", 500000, "01.2026")];
+  assert.deepEqual(createTransactionProvinceSplitter(withJanuary, provinceForRow, "02.2026")(hienTransfer(1095000))
+    .map(share => share.province), ["HÀ NỘI", "BẮC NINH"]);
+});
+
+test("split display rows carry their province share and point back to the transfer", () => {
+  const transfer = { ...hienTransfer(1095000), [PROVINCE_COLUMN]: "HÀ NỘI / BẮC NINH" };
+  const rows = splitTransactionRowByProvince(transfer, [
+    { province: "HÀ NỘI", amount: 149833 },
+    { province: "BẮC NINH", amount: 945167 },
+  ], "t-hien#0");
+  assert.deepEqual(rows.map(row => [row[PROVINCE_COLUMN], row[TRANSACTION_AMOUNT_COLUMN], row._provinceSplitOf]), [
+    ["HÀ NỘI", 149833, "t-hien#0"],
+    ["BẮC NINH", 945167, "t-hien#0"],
+  ]);
+  assert.notEqual(rows[0].id, rows[1].id);
+  assert.equal(rows[1]["Beneficiary Name"], "NGUYEN THI MAI HIEN");
+  assert.equal(transfer[TRANSACTION_AMOUNT_COLUMN], 1095000);
+  assert.deepEqual(splitTransactionRowByProvince(transfer, [], "t-hien#0"), [transfer]);
+});
+
+test("the Master workbook Transaction sheet shows one row per province", () => {
+  const appData = {
+    globalMonth: "02.2026",
+    Sheet1_AE: { headers: [], data: [hienGross("Ham Nghi", 149833), hienGross("Ngo Si Lien", 945167)] },
+    Hold_AE: { headers: [], data: [] },
+    BankExport: { headers: [...BANK_TRANSACTION_EXPORT_HEADERS], data: [hienTransfer(1095000)] },
+    Bank_North_AE: { headers: [], data: [] },
+    Master_Roster: [],
+  } as unknown as AppData;
+  const transaction = createMasterExportDefinition(appData).pages.flatMap(page => page.children || [])
+    .find(node => node.sheetName === "Transaction")!.table!;
+  assert.deepEqual(transaction.rows.map(row => [row[PROVINCE_COLUMN], row[TRANSACTION_AMOUNT_COLUMN]]), [
+    ["HÀ NỘI", 149833],
+    ["BẮC NINH", 945167],
+  ]);
+  assert.equal(appData.BankExport.data.length, 1);
 });

@@ -1,4 +1,6 @@
 import { mapL07 } from "./center-utils";
+import { parseMoneyToNumber } from "./data-utils";
+import { grossPayRowAmount, grossPayTableMonth } from "./gross-pay";
 import { isMktLocalPool } from "./master-mkt-roster";
 
 /** Derived, read-only column shown beside L07 in every Master table. */
@@ -252,4 +254,88 @@ export function createTransactionProvinceResolver(
     }
     return provinceForBusiness(rowBusiness(row));
   };
+}
+
+export interface ProvinceShare {
+  province: string;
+  amount: number;
+}
+
+export const TRANSACTION_AMOUNT_COLUMN = "Payment Amount";
+
+/**
+ * A transfer to someone paid at centers in several provinces is split by
+ * province, in proportion to their Gross Pay there (same month first). One
+ * share means no split. Amounts are whole VND and add up to the transfer.
+ */
+export function createTransactionProvinceSplitter(
+  grossRows: readonly Row[] = [],
+  rowProvince: RowProvinceResolver = provinceForRow,
+  reportingMonth = "03.2026",
+): (row: Row) => ProvinceShare[] {
+  type Amounts = Map<string, Map<string, number>>; // month → province → Gross Pay
+  const byId = new Map<string, Amounts>();
+  const byAccount = new Map<string, Amounts>();
+  const add = (index: Map<string, Amounts>, key: string, month: string, province: string, amount: number) => {
+    if (!key) return;
+    const months = index.get(key) ?? index.set(key, new Map()).get(key)!;
+    const provinces = months.get(month) ?? months.set(month, new Map()).get(month)!;
+    provinces.set(province, (provinces.get(province) ?? 0) + amount);
+  };
+  for (const row of grossRows) {
+    if (!row || row._isTotalRow || row._isSubtotal) continue;
+    const province = rowProvince(row);
+    const amount = grossPayRowAmount(row) ?? 0;
+    // A province list on one row (several centers in one cell) cannot be split by amount.
+    if (!province || province.includes(" / ") || !amount) continue;
+    const month = grossPayTableMonth(row, reportingMonth);
+    add(byId, cleanId(row["ID Number"] ?? row["Document ID"] ?? row.CCCD), month, province, amount);
+    add(byAccount, cleanAccount(row["Bank Account Number"] ?? row["Beneficiary Account No."] ?? row["STK AE"]), month, province, amount);
+  }
+
+  const grossByProvince = (row: Row): Map<string, number> | undefined => {
+    const id = cleanId(row["Document ID"] ?? row["ID Number"]);
+    const account = cleanAccount(row["Beneficiary Account No."] ?? row["Bank Account Number"]);
+    const months = (id ? byId.get(id) : undefined) ?? (account ? byAccount.get(account) : undefined);
+    if (!months) return undefined;
+    const sameMonth = months.get(grossPayTableMonth(row, reportingMonth));
+    if (sameMonth) return sameMonth;
+    const total = new Map<string, number>();
+    for (const provinces of months.values()) {
+      for (const [province, amount] of provinces) total.set(province, (total.get(province) ?? 0) + amount);
+    }
+    return total;
+  };
+
+  return (row: Row) => {
+    const payment = parseMoneyToNumber(row[TRANSACTION_AMOUNT_COLUMN]);
+    const gross = [...(grossByProvince(row) ?? [])].filter(([, amount]) => amount > 0);
+    const grossTotal = gross.reduce((sum, [, amount]) => sum + amount, 0);
+    if (gross.length < 2 || !Number.isFinite(payment) || payment <= 0 || grossTotal <= 0) return [];
+    const shares = gross.map(([province, amount]) => ({ province, amount: Math.round(payment * amount / grossTotal) }));
+    // Rounding difference goes to the largest share so the rows add up to the transfer.
+    const largest = shares.reduce((best, share) => (share.amount > best.amount ? share : best), shares[0]);
+    largest.amount += Math.round(payment) - shares.reduce((sum, share) => sum + share.amount, 0);
+    return shares;
+  };
+}
+
+/**
+ * Display rows of a transfer: one per province when it is split, each with
+ * its share of the Payment Amount and the transfer's other columns.
+ * `_provinceSplitOf` carries `sourceKey` so edits and deletes reach the transfer.
+ */
+export function splitTransactionRowByProvince<T extends Row>(
+  row: T,
+  shares: readonly ProvinceShare[],
+  sourceKey: string,
+): T[] {
+  if (shares.length < 2) return [row];
+  return shares.map((share, index) => ({
+    ...row,
+    id: `${sourceKey}::province-${index + 1}`,
+    _provinceSplitOf: sourceKey,
+    [PROVINCE_COLUMN]: share.province,
+    [TRANSACTION_AMOUNT_COLUMN]: share.amount,
+  }));
 }

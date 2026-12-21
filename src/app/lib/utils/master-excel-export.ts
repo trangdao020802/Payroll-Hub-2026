@@ -1,5 +1,13 @@
 import { masterTableExportColumns } from "./master-table-columns";
-import { PROVINCE_COLUMN, createTransactionProvinceResolver, insertProvinceColumn, provinceForRow, withProvince } from "./province";
+import {
+  PROVINCE_COLUMN,
+  TRANSACTION_AMOUNT_COLUMN,
+  createTransactionProvinceResolver,
+  createTransactionProvinceSplitter,
+  insertProvinceColumn,
+  provinceForRow,
+  withProvince,
+} from "./province";
 import type { AppData } from "../../types";
 import {
   accountOf,
@@ -517,8 +525,16 @@ export function createMasterExportDefinition(
   const transactionProvince = createTransactionProvinceResolver([
     grossRows, allValidDeductions, appData.Bank_North_AE?.data || [],
   ], rosterProvince);
+  // As in the Bulk Payment table: one row per province when a transfer covers several.
+  const splitByProvince = createTransactionProvinceSplitter(
+    allGrossPay, (row) => provinceForRow(row, rosterProvince), reportingMonth,
+  );
   const transactionExportRows = prepareTransactionBankExportRows(transactionRows)
-    .map((row, index) => ({ ...row, [PROVINCE_COLUMN]: transactionProvince(transactionRows[index]) }));
+    .flatMap((row, index) => {
+      const shares = splitByProvince(transactionRows[index]);
+      if (shares.length < 2) return [{ ...row, [PROVINCE_COLUMN]: transactionProvince(transactionRows[index]) }];
+      return shares.map(share => ({ ...row, [PROVINCE_COLUMN]: share.province, [TRANSACTION_AMOUNT_COLUMN]: share.amount }));
+    });
   const reconciliation = buildReconciliationRows(
     grossRows,
     deductionRows,
