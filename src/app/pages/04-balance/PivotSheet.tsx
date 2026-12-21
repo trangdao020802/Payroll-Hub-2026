@@ -53,13 +53,14 @@ import {
   updatePivotMktTypeCache,
   writePivotMktTypeCache,
   type PivotGroupedData,
+  type PivotMktProvinceReconciliation,
   type PivotMktReconciliation,
 } from "../../lib/utils/pivot-utils";
 import { readMasterMktRosterSheet } from "../../lib/utils/master-mkt-roster";
 import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
 import { parseMoneyToNumber as parseExcelMoney } from "../../lib/utils/data-utils";
 import { toast } from "sonner";
-import { PROVINCE_COLUMN, provinceForL07 } from "../../lib/utils/province";
+import { PROVINCE_COLUMN, provinceForRow } from "../../lib/utils/province";
 import {
   Select,
   SelectContent,
@@ -78,6 +79,52 @@ import {
 
 function parseMoneyToNumber(val: any): number {
   return parseExcelMoney(val);
+}
+
+const UNRESOLVED_PROVINCE = "Chưa rõ tỉnh";
+
+/** Gross Pay (FINAL NORTH) vs Roster (MKT Local North) of one month, by province. */
+function MktProvinceComparison({ values }: { values?: PivotMktProvinceReconciliation }) {
+  const rows = Object.entries(values?.provinces || {})
+    .filter(([, totals]) => Math.abs(totals.grossPay) > 0.5 || Math.abs(totals.roster) > 0.5)
+    .sort(([a, x], [b, y]) => (a ? 0 : 1) - (b ? 0 : 1) ||
+      Math.max(Math.abs(y.grossPay), Math.abs(y.roster)) - Math.max(Math.abs(x.grossPay), Math.abs(x.roster)) ||
+      a.localeCompare(b, "vi"));
+  if (rows.length === 0) return null;
+  // A grid, not a <table>: the app-wide table styles are sized for the main sheets.
+  return (
+    <div className="space-y-1 pt-1">
+      <h5 className="font-semibold">Theo tỉnh</h5>
+      <div role="table" aria-label="Đối chiếu MKT theo tỉnh" className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] gap-x-3 gap-y-1 tabular-nums">
+        <div role="row" className="contents text-muted-foreground">
+          <span role="columnheader">Tỉnh</span>
+          <span role="columnheader" className="text-right">Gross Pay</span>
+          <span role="columnheader" className="text-right">Roster</span>
+          <span role="columnheader" className="text-right">Roster − Gross Pay</span>
+        </div>
+        {rows.map(([province, totals]) => {
+          const difference = totals.roster - totals.grossPay;
+          return (
+            <div role="row" key={province || UNRESOLVED_PROVINCE} className="contents">
+              <span role="rowheader" className={`truncate ${province ? "" : "text-muted-foreground"}`}>
+                {province || UNRESOLVED_PROVINCE}
+              </span>
+              <span role="cell" className="text-right">{formatNumber(totals.grossPay)}</span>
+              <span role="cell" className="text-right">{formatNumber(totals.roster)}</span>
+              <span role="cell" className={`text-right font-semibold ${Math.abs(difference) > 0.5 ? "text-destructive" : ""}`}>
+                {formatNumber(difference)}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      {Math.abs(values?.conflictingRoster || 0) > 0.5 && (
+        <p className="text-muted-foreground">
+          {formatNumber(values?.conflictingRoster)} Roster có TÁCH TỈNH khác tỉnh của Charge To Center
+        </p>
+      )}
+    </div>
+  );
 }
 
 function formatNumber(val: any): string {
@@ -412,6 +459,8 @@ export function PivotSheet() {
   const [groupedData, setGroupedData] = useState<PivotGroupedData>({});
   const [typeColumns, setTypeColumns] = useState<string[]>([]);
   const [mktReconciliation, setMktReconciliation] = useState<Record<string, PivotMktReconciliation>>({});
+  const [mktProvinceReconciliation, setMktProvinceReconciliation] =
+    useState<Record<string, PivotMktProvinceReconciliation>>({});
   const [diagnosticLogs, setDiagnosticLogs] = useState<any[]>([]);
   const [_sourceInfo, _setSourceInfo] = useState("");
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -947,6 +996,7 @@ export function PivotSheet() {
       setGroupedData(restored);
       setTypeColumns(restoredTypes);
       setMktReconciliation(rebuilt.mktReconciliation);
+      setMktProvinceReconciliation(rebuilt.mktProvinceReconciliation);
       setDiagnosticLogs(logs);
       _setSourceInfo(info);
       try {
@@ -1138,7 +1188,7 @@ export function PivotSheet() {
           rowData.push(rowId++);
           rowData.push(bu);
           rowData.push(displayL07);
-          rowData.push(provinceForL07(l07));
+          rowData.push(provinceForRow({ L07: l07, Business: bu }));
           rowData.push(month);
           rowData.push(...rowVals);
           rowData.push(rowTotal);
@@ -1243,7 +1293,7 @@ export function PivotSheet() {
             month,
             bu,
             l07,
-            province: provinceForL07(l07),
+            province: provinceForRow({ L07: l07, Business: bu }),
             values,
             rowTotal,
             sourceLabels: getPivotSourceLabels(bucket),
@@ -2048,9 +2098,9 @@ export function PivotSheet() {
                   Đối chiếu MKT
                 </button>
               </PopoverTrigger>
-              <PopoverContent align="end" className="w-72 max-w-[calc(100vw-1.5rem)] space-y-3 text-xs">
+              <PopoverContent align="end" className="w-[26rem] max-w-[calc(100vw-1.5rem)] space-y-3 text-xs">
                 <div className="font-semibold">MKT Local North · Tất cả BU</div>
-                <div className="max-h-64 space-y-3 overflow-y-auto">
+                <div className="max-h-96 space-y-3 overflow-y-auto">
                   {comparisons.map(([month, values]) => (
                     <section key={month} className="space-y-1 border-t border-border pt-2">
                       <h4 className="font-semibold">{month}</h4>
@@ -2063,6 +2113,7 @@ export function PivotSheet() {
                         </>}
                       </dl>
                       {values.mismatchedEmployees > 0 && <p className="text-muted-foreground">{values.mismatchedEmployees} nhân viên chưa khớp</p>}
+                      <MktProvinceComparison values={mktProvinceReconciliation[month]} />
                     </section>
                   ))}
                 </div>

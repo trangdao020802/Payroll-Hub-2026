@@ -4,12 +4,21 @@ import type { AppData } from "../src/app/types";
 import { createMasterExportDefinition } from "../src/app/lib/utils/master-excel-export";
 import { masterTableExportColumns } from "../src/app/lib/utils/master-table-columns";
 import { BANK_TRANSACTION_EXPORT_HEADERS } from "../src/app/lib/utils/excel-export";
+import { readMasterMktRosterSheet } from "../src/app/lib/utils/master-mkt-roster";
+import {
+  buildPivotFromAppData,
+  createMktRosterProvinceResolver,
+  extractPivotMktTypeData,
+  refreshPivotRosterCache,
+} from "../src/app/lib/utils/pivot-utils";
 import {
   PROVINCE_BY_L07,
   PROVINCE_COLUMN,
   createTransactionProvinceResolver,
   insertProvinceColumn,
+  normalizeProvinceName,
   provinceForL07,
+  provinceForMktAe,
   provinceForRow,
   withProvince,
 } from "../src/app/lib/utils/province";
@@ -150,4 +159,91 @@ test("the Master workbook adds Tỉnh to Gross Pay, Deductions, Transaction and 
   assert.equal(PROVINCE_COLUMN in appData.Sheet1_AE.data[0], false);
   assert.equal(PROVINCE_COLUMN in appData.Hold_AE.data[0], false);
   assert.equal(PROVINCE_COLUMN in appData.BankExport.data[0], false);
+});
+
+const MKT_MONTH = "10.2026";
+// MKT Local North roster sheet: the TÁCH TỈNH header is matched without case or diacritics.
+const mktRoster = () => readMasterMktRosterSheet([
+  ["ID Number", "Full name", "Charge to Center MKT", "Type", "Duration", "Amount", " tách_Tỉnh "],
+  ["1", "Employee One", "HN0001.PHY", "LPAR", "02:00", 300000, "ha noi"],
+  ["1", "Employee One", "BN0001.LTT", "LPAR", "01:00", 100000, "Bắc Ninh"],
+  ["2", "Employee Two", "HN0001.PHY", "LDEM", "01:00", 50000, "Thanh Hoá"],
+  ["3", "Employee Three", "HY0001.ECP", "LDEM", "01:00", 70000, ""],
+], MKT_MONTH, "MKT LOCAL NORTH T10.2026.xlsx")!;
+
+const mktGross = (id: string, L07: string, rawAE: string, amount: number, Business = "AHN") => ({
+  "ID Number": id, Business, L07, _rawAE: rawAE, "Tháng báo cáo": MKT_MONTH, "TOTAL PAYMENT": amount,
+});
+
+test("Roster TÁCH TỈNH values are read and normalized whatever their case or diacritics", () => {
+  assert.deepEqual(mktRoster().map(row => row.tachTinh), ["ha noi", "Bắc Ninh", "Thanh Hoá", undefined]);
+  assert.deepEqual(
+    ["ha noi", "HÀ NỘI", "TP. Hải Phòng", "THANH HOÁ", "Thanh Hóa", "hn", "Tỉnh Bắc Ninh", "Nghệ An", "vinh"].map(normalizeProvinceName),
+    ["HÀ NỘI", "HÀ NỘI", "HẢI PHÒNG", "THANH HÓA", "THANH HÓA", "HÀ NỘI", "BẮC NINH", "NGHỆ AN", "NGHỆ AN"],
+  );
+  assert.equal(normalizeProvinceName("Lào Cai"), "LÀO CAI");
+});
+
+test("MKT Mã AE other than MKT LOCAL NORTH names its province", () => {
+  assert.deepEqual(
+    ["MKT HY", "mkt bn", "MKT QN", "MKT VP", "MKT VINH", "MKT HP", "MKT LOCAL NORTH_HP"].map(provinceForMktAe),
+    ["HƯNG YÊN", "BẮC NINH", "QUẢNG NINH", "VĨNH PHÚC", "NGHỆ AN", "HẢI PHÒNG", "HẢI PHÒNG"],
+  );
+  assert.equal(provinceForMktAe("MKT LOCAL NORTH"), "");
+  // Gross Pay keeps Mã AE in _rawAE; Deductions in its Mã AE column.
+  assert.equal(provinceForRow(mktGross("2", "MKT LOCAL NORTH", "MKT HY", 1)), "HƯNG YÊN");
+  assert.equal(provinceForRow({ L07: "MKT LOCAL NORTH", BU: "AHN", "Mã AE": "MKT VINH" }), "NGHỆ AN");
+  // A real center keeps the province of its L07.
+  assert.equal(provinceForRow({ L07: "HN0001.PHY", _rawAE: "MKT HY" }), "HÀ NỘI");
+});
+
+test("MKT LOCAL NORTH rows take the provinces of the same employee's Roster for that month", () => {
+  const resolve = createMktRosterProvinceResolver(mktRoster(), MKT_MONTH);
+  assert.equal(provinceForRow(mktGross("1", "MKT LOCAL NORTH", "MKT LOCAL NORTH", 1), resolve), "HÀ NỘI / BẮC NINH");
+  assert.equal(provinceForRow(mktGross("2", "MKT LOCAL NORTH", "MKT LOCAL NORTH", 1), resolve), "THANH HÓA");
+  // Blank TÁCH TỈNH falls back to the Charge To Center.
+  assert.equal(provinceForRow(mktGross("3", "MKT LOCAL NORTH", "MKT LOCAL NORTH", 1), resolve), "HƯNG YÊN");
+  assert.equal(provinceForRow({ ...mktGross("1", "MKT LOCAL NORTH", "MKT LOCAL NORTH", 1), "Tháng báo cáo": "09.2026" }, resolve), "");
+  assert.equal(provinceForRow(mktGross("9", "MKT LOCAL NORTH", "MKT LOCAL NORTH", 1), resolve), "");
+  // Mã AE wins over the Roster; Deductions and Bulk Payment follow the same rows.
+  assert.equal(provinceForRow(mktGross("1", "MKT LOCAL NORTH", "MKT BN", 1), resolve), "BẮC NINH");
+  assert.equal(withProvince({ L07: "MKT LOCAL NORTH", "ID Number": "2", "Tháng báo cáo": MKT_MONTH }, resolve)[PROVINCE_COLUMN], "THANH HÓA");
+  const transaction = createTransactionProvinceResolver([[mktGross("1", "MKT LOCAL NORTH", "MKT LOCAL NORTH", 1)]], resolve);
+  assert.equal(transaction({ "Document ID": "1" }), "HÀ NỘI / BẮC NINH");
+});
+
+test("the MKT comparison by province adds up to the Gross Pay and Roster totals", () => {
+  const roster = mktRoster();
+  const grossRows = [
+    mktGross("1", "MKT LOCAL NORTH", "MKT LOCAL NORTH", 420000),
+    mktGross("2", "MKT LOCAL NORTH", "MKT HY", 50000),
+    mktGross("3", "MKT LOCAL NORTH_HP", "MKT HP", 70000, "AHP"),
+  ];
+  for (const pivot of [
+    buildPivotFromAppData(grossRows, [], roster, MKT_MONTH),
+    buildPivotFromAppData(grossRows, [], [], MKT_MONTH, {
+      savedRoster: refreshPivotRosterCache(extractPivotMktTypeData(), roster, MKT_MONTH),
+    }),
+  ]) {
+    const { provinces, conflictingRoster } = pivot.mktProvinceReconciliation[MKT_MONTH];
+    assert.deepEqual(provinces, {
+      "HÀ NỘI": { grossPay: 315000, roster: 300000 },
+      "BẮC NINH": { grossPay: 105000, roster: 100000 },
+      "THANH HÓA": { grossPay: 0, roster: 50000 },
+      "HƯNG YÊN": { grossPay: 50000, roster: 70000 },
+      "HẢI PHÒNG": { grossPay: 70000, roster: 0 },
+    });
+    const totals = Object.values(provinces).reduce((sum, value) => ({
+      grossPay: sum.grossPay + value.grossPay, roster: sum.roster + value.roster,
+    }), { grossPay: 0, roster: 0 });
+    assert.equal(totals.grossPay, pivot.mktReconciliation[MKT_MONTH].grossPay);
+    assert.equal(totals.roster, pivot.mktReconciliation[MKT_MONTH].roster);
+    // Employee Two's TÁCH TỈNH (THANH HÓA) differs from HN0001.PHY (HÀ NỘI).
+    assert.equal(conflictingRoster, 50000);
+  }
+});
+
+test("Gross Pay with no Roster for the employee stays visible as an unresolved province", () => {
+  const pivot = buildPivotFromAppData([mktGross("9", "MKT LOCAL NORTH", "MKT LOCAL NORTH", 25000)], [], mktRoster(), MKT_MONTH);
+  assert.deepEqual(pivot.mktProvinceReconciliation[MKT_MONTH].provinces[""], { grossPay: 25000, roster: 0 });
 });

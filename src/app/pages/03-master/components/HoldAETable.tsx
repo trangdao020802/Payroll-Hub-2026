@@ -62,6 +62,7 @@ import {
 } from "../../../lib/utils/deductions-sheet-source";
 import { TransactionReferenceCell } from "../../../components/TransactionReferenceCell";
 import { PROVINCE_COLUMN, insertProvinceColumn, withProvince } from "../../../lib/utils/province";
+import { createMktRosterProvinceResolver } from "../../../lib/utils/pivot-utils";
 import {
   applyBulkReconciliationReferenceSync,
   getTransactionReferenceField,
@@ -236,10 +237,14 @@ export const HoldAETable = forwardRef<any, HoldAETableProps>(
 
     // Province is display-only: saved snapshots and carryover use sourceDisplayData.
     // Edits and deletes still resolve the source row by index/identity.
+    const mktRosterProvince = useMemo(
+      () => createMktRosterProvinceResolver(appData.Master_Roster || [], appData.globalMonth || "03.2026"),
+      [appData.Master_Roster, appData.globalMonth],
+    );
     const filteredData = useMemo(() => ({
       ...sourceDisplayData,
-      data: sourceDisplayData.data.map(row => withProvince(row)),
-    }), [sourceDisplayData]);
+      data: sourceDisplayData.data.map(row => withProvince(row, mktRosterProvince)),
+    }), [mktRosterProvince, sourceDisplayData]);
 
     const [tableSummaryState, setTableSummaryState] = React.useState<{
       source: any[] | null;

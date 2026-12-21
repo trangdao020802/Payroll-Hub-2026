@@ -60,6 +60,17 @@ Dòng Bulk Payment không có L07 nên lấy Tỉnh của cùng người theo Do
 
 Cột chỉ để xem, lọc, sắp xếp và xuất Excel: không sửa được, không ghi vào dữ liệu gốc và không đồng bộ lên Supabase. Thêm trung tâm mới bằng cách bổ sung một dòng vào `PROVINCE_BY_L07`.
 
+### MKT Local North
+
+Dòng có L07 là MKT Local North (kể cả `MKT LOCAL NORTH_HP/_TH/_TN/_PT`) được tách tỉnh như sau:
+
+1. **Mã AE ghi sẵn tỉnh** (cột Mã AE của Sheet 1 file FINAL NORTH theo tháng): MKT HY → HƯNG YÊN, MKT BN → BẮC NINH, MKT QN → QUẢNG NINH, MKT VP → VĨNH PHÚC, MKT VINH → NGHỆ AN, MKT HP → HẢI PHÒNG. BU chỉ thuộc một tỉnh (APT, ATH, ATN) cũng cho ra tỉnh.
+2. **Mã AE = MKT LOCAL NORTH**: lấy cột **TÁCH TỈNH** trong sheet Roster/Q_Roster của file MKT Local North, theo cùng mã nhân viên và cùng tháng. Tên cột và giá trị không phân biệt hoa thường hay dấu (`Tách tỉnh`, `TACH_TINH`, `ha noi`, `Thanh Hoá` đều nhận). Dòng Roster để trống TÁCH TỈNH lấy tỉnh của Charge To Center. Người làm ở nhiều tỉnh hiển thị dạng `HÀ NỘI / BẮC NINH`, tỉnh có số tiền Roster lớn hơn đứng trước.
+
+Nút **Đối chiếu MKT** ở Pivot Master có thêm bảng **Theo tỉnh**: Gross Pay, Roster và Roster − Gross Pay của từng tỉnh. Gross Pay của người có Mã AE MKT LOCAL NORTH được chia theo tỷ lệ tiền Roster của chính người đó ở từng tỉnh, nên tổng các tỉnh luôn bằng tổng Gross Pay (FINAL NORTH) và tổng Roster (file MKT Local North). Gross Pay chưa có Roster nằm ở dòng "Chưa rõ tỉnh". Bảng cũng báo số tiền Roster có TÁCH TỈNH khác tỉnh của Charge To Center.
+
+File MKT Local North đã tải trước bản này cần được tải lên và xử lý lại ở Setting Master để app đọc được cột TÁCH TỈNH.
+
 ## Lưu ý Quan trọng khi Deploy lên Vercel và Đồng bộ Supabase
 
 Khi deploy ứng dụng lên Vercel, nếu bạn gặp lỗi không thể lưu dữ liệu hay đồng bộ (sync) lên Supabase, nguyên nhân phổ biến nhất là **thiếu hoặc chưa cấu hình đúng các Biến Môi trường (Environment Variables)** trên bảng điều khiển (Dashboard) của Vercel.

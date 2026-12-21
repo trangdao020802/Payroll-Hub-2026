@@ -72,6 +72,7 @@ import { Button } from "../../components/ui/button";
 import { useMasterAELogic, MasterAETab } from "../../hooks/useMasterAELogic";
 import { BulkPayment } from "../04-balance/BulkPayment";
 import { PROVINCE_COLUMN, insertProvinceColumn, provinceForRow } from "../../lib/utils/province";
+import { createMktRosterProvinceResolver } from "../../lib/utils/pivot-utils";
 import { HoldAETable } from "./components/HoldAETable";
 
 import { AEDataConfig } from "./AEDataConfig";
@@ -385,6 +386,12 @@ export function MasterAE({ initialTab }: { initialTab?: MasterAETab } = {}) {
     return parsePayrollMonth(rawGlobal)?.dot || normalizeMonthLabel(rawGlobal, year) || "03.2026";
   }, [appData.globalMonth, appData.Sheet1_AE?.data, appData.Hold_AE?.data, normalizeMonthLabel]);
 
+  // MKT Local North rows without a province in their Mã AE use the Roster's TÁCH TỈNH.
+  const mktRosterProvince = useMemo(
+    () => createMktRosterProvinceResolver(appData.Master_Roster || [], appData.globalMonth || "03.2026"),
+    [appData.Master_Roster, appData.globalMonth],
+  );
+
   const currentData = useMemo(() => {
     const raw =
       activeTab === "BulkPayment"
@@ -397,8 +404,8 @@ export function MasterAE({ initialTab }: { initialTab?: MasterAETab } = {}) {
       // Map data to ensure "Tháng báo cáo" is correctly populated
       const mappedData = raw.data.map((r: any, sourceIndex: number) => {
         const mappedRow = { ...r, _originalIndex: sourceIndex };
-        // Display-only: derived from L07 and never written back to the source row.
-        if (activeTab !== "BulkPayment") mappedRow[PROVINCE_COLUMN] = provinceForRow(r);
+        // Display-only: derived from L07 (or Mã AE / Roster for MKT) and never written back.
+        if (activeTab !== "BulkPayment") mappedRow[PROVINCE_COLUMN] = provinceForRow(r, mktRosterProvince);
         if (activeTab === "Sheet1_AE") {
           mappedRow["Tháng báo cáo"] = grossPayTableMonth(r, currentPeriodVal);
           return mappedRow;
@@ -431,7 +438,7 @@ export function MasterAE({ initialTab }: { initialTab?: MasterAETab } = {}) {
     }
     
     return raw;
-  }, [activeTab, appData, currentPeriodVal, normalizeMonthLabel]);
+  }, [activeTab, appData, currentPeriodVal, mktRosterProvince, normalizeMonthLabel]);
 
   const [tableSummaryState, setTableSummaryState] = useState<{
     tab: string;

@@ -1,5 +1,5 @@
 import { masterTableExportColumns } from "./master-table-columns";
-import { PROVINCE_COLUMN, createTransactionProvinceResolver, insertProvinceColumn, provinceForL07, withProvince } from "./province";
+import { PROVINCE_COLUMN, createTransactionProvinceResolver, insertProvinceColumn, provinceForRow, withProvince } from "./province";
 import type { AppData } from "../../types";
 import {
   accountOf,
@@ -23,7 +23,7 @@ import {
   prepareTransactionBankExportRows,
   type WorkbookExportDefinition,
 } from "./excel-export";
-import { buildPivotFromAppData, getPivotDataMonths, getPivotRowTotal, getPivotSourceLabels, omitPivotMonths, readPivotMktTypeCache, refreshPivotRosterCache } from "./pivot-utils";
+import { buildPivotFromAppData, createMktRosterProvinceResolver, getPivotDataMonths, getPivotRowTotal, getPivotSourceLabels, omitPivotMonths, readPivotMktTypeCache, refreshPivotRosterCache } from "./pivot-utils";
 import { grossPayRowAmount, grossPayRowVisible, grossPayTableMonth } from "./gross-pay";
 import {
   canonicalTransactionHeaders,
@@ -444,7 +444,7 @@ const buildPivotRows = (
                   sourceLabels.length > 0
                     ? `${l07} — ${sourceLabels.join(" / ")}`
                     : l07,
-                [PROVINCE_COLUMN]: provinceForL07(l07),
+                [PROVINCE_COLUMN]: provinceForRow({ L07: l07, Business: business }),
                 Month: month,
               };
               const total = getPivotRowTotal(bucket);
@@ -512,9 +512,11 @@ export function createMasterExportDefinition(
   const transactionRows = rawTransactions.map(
     withCanonicalTransactionDocumentId,
   );
+  // MKT Local North rows take their province from the Roster's TÁCH TỈNH.
+  const rosterProvince = createMktRosterProvinceResolver(appData.Master_Roster || [], reportingMonth);
   const transactionProvince = createTransactionProvinceResolver([
     grossRows, allValidDeductions, appData.Bank_North_AE?.data || [],
-  ]);
+  ], rosterProvince);
   const transactionExportRows = prepareTransactionBankExportRows(transactionRows)
     .map((row, index) => ({ ...row, [PROVINCE_COLUMN]: transactionProvince(transactionRows[index]) }));
   const reconciliation = buildReconciliationRows(
@@ -555,7 +557,7 @@ export function createMasterExportDefinition(
             table: {
               storageKey: "master-ae-Sheet1_AE",
               columns: masterTableExportColumns(appData.Sheet1_AE, "Sheet1_AE"),
-              rows: grossRows.map(row => withProvince(row)),
+              rows: grossRows.map(row => withProvince(row, rosterProvince)),
               cards: [
                 { label: "Reporting Month", value: reportingMonth },
                 { label: "Employees", value: grossRows.length },
@@ -574,7 +576,7 @@ export function createMasterExportDefinition(
             table: {
               storageKey: "master_ae_Hold_AE",
               columns: masterTableExportColumns(appData.Hold_AE, "Hold_AE"),
-              rows: deductionRows.map(row => withProvince(row)),
+              rows: deductionRows.map(row => withProvince(row, rosterProvince)),
               cards: [
                 { label: "Reporting Month", value: reportingMonth },
                 { label: "Rows", value: deductionRows.length },

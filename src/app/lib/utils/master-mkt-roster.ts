@@ -37,6 +37,10 @@ const columns = {
   notes: ["NOTES", "NOTE", "GHI CHU", "REMARKS"],
 };
 
+// Compared without case, diacritics, spaces or punctuation ("Tách tỉnh", "TACH_TINH").
+const provinceColumns = ["TACHTINH", "TINH", "TINHTHANH", "PROVINCE"];
+const compactHeader = (value: unknown) => normalizeMasterSheetName(value).replace(/[^A-Z0-9]/g, "");
+
 /** Read the MKT workbook's selected Roster sheet for Master and Pivot uploads. */
 export function readMasterMktRosterSheet(
   rows: unknown[][],
@@ -59,6 +63,8 @@ export function readMasterMktRosterSheet(
     break;
   }
   if (headerRow < 0) return null;
+  const compactHeaders = rows[headerRow].map(compactHeader);
+  const provinceIndex = provinceColumns.map(label => compactHeaders.indexOf(label)).find(index => index >= 0) ?? -1;
 
   const output: Record<string, unknown>[] = [];
   for (const row of rows.slice(headerRow + 1)) {
@@ -78,6 +84,7 @@ export function readMasterMktRosterSheet(
     const from = label("from");
     const to = label("to");
     const duration = parseDurationToHours(value("duration"));
+    const tachTinh = provinceIndex >= 0 ? String(row[provinceIndex] ?? "").trim() : "";
     output.push({
       _sourceFile: sourceFile, _fileMonth: month, month,
       center, maAE: center, l07: target.l07, business: target.business, isMktLocal: true,
@@ -86,6 +93,7 @@ export function readMasterMktRosterSheet(
       date, ngay: date, type, taskType: type, class: className, classCode: className,
       from, gio_vao: from, to, gio_ra: to, duration, durationHours: duration, notes: label("notes"),
       ...(label("amount") ? { amount: parseMoneyToNumber(value("amount")) } : {}),
+      ...(tachTinh ? { tachTinh } : {}),
     });
   }
   return output;

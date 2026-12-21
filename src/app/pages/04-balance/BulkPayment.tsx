@@ -6,6 +6,7 @@ import { getDeductionContribution } from "../../lib/utils/reconciliation-sync";
 import { aggregateAdjustmentTotals } from "../../lib/utils/adjustment-summary";
 import { downloadTransactionBankExport } from "../../lib/utils/excel-export";
 import { PROVINCE_COLUMN, createTransactionProvinceResolver, insertProvinceColumn } from "../../lib/utils/province";
+import { createMktRosterProvinceResolver } from "../../lib/utils/pivot-utils";
 import {
   canonicalTransactionHeaders,
   withCanonicalTransactionDocumentId,
@@ -756,7 +757,7 @@ export function BulkPayment({
     const holdRows = appData.Hold_AE?.data || [];
     const resolveProvince = createTransactionProvinceResolver([
       sheet1Rows, holdRows, appData.Bank_North_AE?.data || [],
-    ]);
+    ], createMktRosterProvinceResolver(appData.Master_Roster || [], appData.globalMonth || "03.2026"));
 
     return rows.map((row: any) => {
       const canonical = {...withCanonicalTransactionDocumentId(row)};
@@ -800,7 +801,7 @@ export function BulkPayment({
       canonical[PROVINCE_COLUMN] = resolveProvince(canonical);
       return canonical;
     });
-  }, [bankExportData, grossPay, appData.Hold_AE?.data, appData.Bank_North_AE?.data]);
+  }, [bankExportData, grossPay, appData.Hold_AE?.data, appData.Bank_North_AE?.data, appData.Master_Roster, appData.globalMonth]);
 
   const reconciliationNeedsSync = useMemo(() => {
     const transactionRows = (bankExportData || []).length > 0

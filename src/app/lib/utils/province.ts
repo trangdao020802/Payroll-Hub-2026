@@ -1,4 +1,5 @@
 import { mapL07 } from "./center-utils";
+import { isMktLocalPool } from "./master-mkt-roster";
 
 /** Derived, read-only column shown beside L07 in every Master table. */
 export const PROVINCE_COLUMN = "Tỉnh";
@@ -61,12 +62,57 @@ const PROVINCE_BY_BU: Readonly<Record<string, string>> = Object.freeze({
   APT: "PHÚ THỌ",
 });
 
-const centerKey = (value: unknown) => String(value ?? "")
+const plainUpper = (value: unknown) => String(value ?? "")
   .normalize("NFD")
   .replace(/[\u0300-\u036f]/g, "")
   .replace(/[Đđ]/g, "D")
-  .toUpperCase()
-  .replace(/[^A-Z0-9]/g, "");
+  .toUpperCase();
+
+const centerKey = (value: unknown) => plainUpper(value).replace(/[^A-Z0-9]/g, "");
+
+const PROVINCE_NAMES = [
+  "HÀ NỘI", "BẮC NINH", "HƯNG YÊN", "QUẢNG NINH", "VĨNH PHÚC",
+  "NGHỆ AN", "HẢI PHÒNG", "PHÚ THỌ", "THANH HÓA", "THÁI NGUYÊN",
+];
+
+const provinceNameByKey = new Map<string, string>([
+  ...PROVINCE_NAMES.map(name => [centerKey(name), name] as [string, string]),
+  ["HN", "HÀ NỘI"], ["BN", "BẮC NINH"], ["HY", "HƯNG YÊN"], ["QN", "QUẢNG NINH"], ["VP", "VĨNH PHÚC"],
+  ["NA", "NGHỆ AN"], ["VINH", "NGHỆ AN"], ["HP", "HẢI PHÒNG"], ["PT", "PHÚ THỌ"], ["TH", "THANH HÓA"], ["TN", "THÁI NGUYÊN"],
+]);
+
+/**
+ * Canonical province name from a free-text value such as the Roster's TÁCH TỈNH
+ * cell: "ha noi", "Hà Nội", "TP Hải Phòng", "Thanh Hoá" and "HN" all match.
+ * Unknown text is kept, upper-cased, so it still shows in reconciliation.
+ */
+export function normalizeProvinceName(value: unknown): string {
+  const text = String(value ?? "").trim().replace(/\s+/g, " ");
+  if (!text) return "";
+  const key = centerKey(text);
+  return provinceNameByKey.get(key) ||
+    provinceNameByKey.get(key.replace(/^(?:TINH|THANHPHO|TP)(?=[A-Z])/, "")) ||
+    text.toLocaleUpperCase("vi");
+}
+
+// Mã AE of a MKT Local row in FINAL NORTH Sheet 1 that already names its province.
+const PROVINCE_BY_MKT_AE: Readonly<Record<string, string>> = Object.freeze({
+  HY: "HƯNG YÊN",
+  BN: "BẮC NINH",
+  QN: "QUẢNG NINH",
+  VP: "VĨNH PHÚC",
+  VINH: "NGHỆ AN",
+  VIN: "NGHỆ AN",
+  NA: "NGHỆ AN",
+  HP: "HẢI PHÒNG",
+});
+
+/** "MKT HY" → HƯNG YÊN … "MKT HP" (and its L07 MKT LOCAL NORTH_HP) → HẢI PHÒNG. Blank otherwise. */
+export function provinceForMktAe(value: unknown): string {
+  const name = plainUpper(value).replace(/[^A-Z0-9]+/g, " ").trim();
+  const match = name.match(/^MKT(?: LOCAL NORTH)? (VINH|VIN|HY|BN|QN|VP|NA|HP)\d*(?: |$)/);
+  return match ? PROVINCE_BY_MKT_AE[match[1]] : "";
+}
 
 const provinceByKey = new Map(Object.entries(PROVINCE_BY_L07).map(([l07, province]) => [centerKey(l07), province]));
 
@@ -96,17 +142,52 @@ export function provinceForBusiness(value: unknown): string {
 
 type Row = Record<string, unknown>;
 
-const rowL07 = (row: Row) => row.L07 ?? row.l07 ?? row["Mã L07"];
-const rowBusiness = (row: Row) => row.Business ?? row.BU ?? row.business;
+/** Province of a MKT Local North row taken from the Roster (method 1). */
+export type RowProvinceResolver = (row: Row) => string;
 
-/** Province of a Master row: from its L07, else from a single-province BU. */
-export function provinceForRow(row: Row | null | undefined): string {
+const rowL07 = (row: Row) => row.L07 ?? row.l07 ?? row["Mã L07"];
+const rowBusiness = (row: Row) => row.Business ?? row.BU ?? row.business ?? row.bu;
+
+const MKT_AE_FIELDS = ["_rawAE", "Mã AE", "Mã ae", "MÃ AE", "AE Code", "AE CODE", "Center", "CENTER", "CHARGE TO CENTER"];
+const mktCenters = (row: Row) => [rowL07(row), ...MKT_AE_FIELDS.map(field => row[field])];
+
+/** A Gross Pay or Deductions row charged to the MKT Local North pool rather than a center. */
+export function isMktProvinceRow(row: Row): boolean {
+  return mktCenters(row).some(isMktLocalPool);
+}
+
+/** Method 2: a MKT row whose Mã AE (or L07) names its province. */
+export function provinceForMktRow(row: Row): string {
+  for (const center of mktCenters(row)) {
+    const province = provinceForMktAe(center);
+    if (province) return province;
+  }
+  return "";
+}
+
+/**
+ * Province of a Master row: from its L07, else for MKT Local North rows from
+ * the Mã AE (method 2) or the Roster's TÁCH TỈNH (method 1), else from a
+ * single-province BU.
+ */
+export function provinceForRow(row: Row | null | undefined, rosterProvince?: RowProvinceResolver): string {
   if (!row) return "";
-  return provinceForL07(rowL07(row)) || provinceForBusiness(rowBusiness(row));
+  const own = provinceForL07(rowL07(row));
+  if (own) return own;
+  const business = provinceForBusiness(rowBusiness(row));
+  if (!isMktProvinceRow(row)) return business;
+  return provinceForMktRow(row) || business || rosterProvince?.(row) || "";
+}
+
+/** Province of one MKT Roster row: TÁCH TỈNH, else its Charge To Center. */
+export function provinceForRosterRow(row: Row): string {
+  return normalizeProvinceName(row.tachTinh ?? row["TÁCH TỈNH"] ?? row["Tách tỉnh"]) ||
+    provinceForL07(rowL07(row)) || provinceForBusiness(rowBusiness(row));
 }
 
 /** Display copy with the derived province; the stored row is never modified. */
-export function withProvince<T extends Row>(row: T, province = provinceForRow(row)): T {
+export function withProvince<T extends Row>(row: T, rosterProvince?: RowProvinceResolver): T {
+  const province = provinceForRow(row, rosterProvince);
   return { ...row, [PROVINCE_COLUMN]: province };
 }
 
@@ -133,7 +214,10 @@ const cleanAccount = (value: unknown) => String(value ?? "").replace(/\s/g, "");
  * same-person rows in Gross Pay, then Deductions, then the Bank sheet, matching
  * Document ID first and bank account second, as the Bulk Payment BU lookup does.
  */
-export function createTransactionProvinceResolver(sources: Row[][]): (row: Row) => string {
+export function createTransactionProvinceResolver(
+  sources: Row[][],
+  rosterProvince?: RowProvinceResolver,
+): (row: Row) => string {
   const indexes = sources.map((rows) => {
     const byId = new Map<string, Set<string>>();
     const byAccount = new Map<string, Set<string>>();
@@ -145,7 +229,7 @@ export function createTransactionProvinceResolver(sources: Row[][]): (row: Row) 
     };
     for (const row of rows || []) {
       if (!row || row._isTotalRow || row._isSubtotal) continue;
-      const province = provinceForRow(row);
+      const province = provinceForRow(row, rosterProvince);
       add(byId, cleanId(row["ID Number"] ?? row["Document ID"] ?? row.CCCD), province);
       add(byAccount, cleanAccount(row["Bank Account Number"] ?? row["Beneficiary Account No."] ?? row["STK AE"]), province);
     }
