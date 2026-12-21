@@ -14,6 +14,7 @@ import {
   provinceForL07,
   provinceForRosterRow,
   provinceForRow,
+  rosterRowTachTinh,
   type RowProvinceResolver,
 } from "./province";
 
@@ -43,6 +44,8 @@ interface PivotRosterAllocation {
   amount: number;
   /** TÁCH TỈNH of the Roster rows, else the province of the receiving center. */
   province?: string;
+  /** The province came from a TÁCH TỈNH cell rather than the receiving center. */
+  fromTachTinh?: boolean;
 }
 
 export interface PivotMktReconciliation {
@@ -268,33 +271,64 @@ export function isMasterPivotRosterRow(row: Record<string, unknown>): boolean {
     !String(row._rowId || "").trim().toLowerCase().startsWith("mock-row-");
 }
 
+// Roster amount of one employee and month by province, TÁCH TỈNH cells kept
+// apart from the receiving-center fallback.
+interface RosterProvinceTally {
+  tachTinh: Map<string, number>;
+  center: Map<string, number>;
+}
+
+function tallyRosterProvince(
+  tallies: Map<string, RosterProvinceTally>,
+  key: string,
+  province: string,
+  amount: number,
+  fromTachTinh: boolean,
+) {
+  if (!province) return;
+  const tally = tallies.get(key) ?? { tachTinh: new Map(), center: new Map() };
+  const target = fromTachTinh ? tally.tachTinh : tally.center;
+  target.set(province, (target.get(province) ?? 0) + (Number.isFinite(amount) ? amount : 0));
+  tallies.set(key, tally);
+}
+
 /**
- * Method 1 of the MKT Local North province split: the provinces in the
- * employee's Roster rows (TÁCH TỈNH) for the row's month, largest amount
- * first. Uses the same Roster rows as the Pivot comparison.
+ * One province per employee and month: the TÁCH TỈNH with the largest Roster
+ * amount. Only when no row has TÁCH TỈNH, the receiving center's province.
+ */
+function rosterProvinceOf(tally: RosterProvinceTally | undefined): string {
+  const provinces = tally?.tachTinh.size ? tally.tachTinh : tally?.center;
+  let best = "";
+  let bestAmount = -Infinity;
+  for (const [province, amount] of provinces ?? []) {
+    if (amount > bestAmount) [best, bestAmount] = [province, amount];
+  }
+  return best;
+}
+
+/**
+ * Method 1 of the MKT Local North province split: the TÁCH TỈNH of the
+ * employee's Roster rows for the row's month, as one province. Uses the same
+ * Roster rows as the Pivot comparison.
  */
 export function createMktRosterProvinceResolver(
   rows: readonly Record<string, unknown>[] = [],
   reportingMonth?: string,
 ): RowProvinceResolver {
   const activeMonth = normalizePivotMonth(reportingMonth || "03.2026");
-  const index = new Map<string, Map<string, number>>();
+  const tallies = new Map<string, RosterProvinceTally>();
   for (const row of latestPivotRosterRows(rows.filter(isMasterPivotRosterRow), activeMonth)) {
     const employeeId = mktEmployeeId(row);
-    const province = provinceForRosterRow(row);
-    if (!employeeId || !province) continue;
-    const key = `${getMasterRosterMonth(row, activeMonth)}|${employeeId}`;
-    const amount = mktRosterAmount(row);
-    const provinces = index.get(key) ?? new Map<string, number>();
-    provinces.set(province, (provinces.get(province) ?? 0) + (Number.isFinite(amount) ? amount : 0));
-    index.set(key, provinces);
+    if (!employeeId) continue;
+    const tachTinh = rosterRowTachTinh(row);
+    tallyRosterProvince(tallies, `${getMasterRosterMonth(row, activeMonth)}|${employeeId}`,
+      tachTinh || provinceForRosterRow(row), mktRosterAmount(row), !!tachTinh);
   }
   return (row) => {
     const employeeId = mktEmployeeId(row);
-    const provinces = employeeId
-      ? index.get(`${normalizePivotMonth(grossPayTableMonth(row, activeMonth))}|${employeeId}`)
-      : undefined;
-    return provinces ? [...provinces].sort((a, b) => b[1] - a[1]).map(([province]) => province).join(" / ") : "";
+    return employeeId
+      ? rosterProvinceOf(tallies.get(`${normalizePivotMonth(grossPayTableMonth(row, activeMonth))}|${employeeId}`))
+      : "";
   };
 }
 
@@ -672,10 +706,13 @@ function rosterAllocationsByMonth(rows: Record<string, unknown>[], reportingMont
     const bu = resolveMasterSpecialCenter(l07, business)?.business || normalizeGrossPayBusiness(business);
     const month = getMasterRosterMonth(row, reportingMonth);
     const employeeId = mktEmployeeId(row);
-    const province = provinceForRosterRow({ ...row, l07, business: bu });
+    const tachTinh = rosterRowTachTinh(row);
+    const province = tachTinh || provinceForRosterRow({ ...row, l07, business: bu });
     const allocations = months[month] ??= new Map();
-    const key = JSON.stringify([employeeId, bu, l07, type, province]);
-    const entry = allocations.get(key) ?? { employeeId, bu, l07, type, amount: 0, ...(province ? { province } : {}) };
+    const key = JSON.stringify([employeeId, bu, l07, type, province, !!tachTinh]);
+    const entry = allocations.get(key) ?? {
+      employeeId, bu, l07, type, amount: 0, ...(province ? { province } : {}), ...(tachTinh ? { fromTachTinh: true } : {}),
+    };
     entry.amount += amount;
     allocations.set(key, entry);
   }
@@ -721,8 +758,8 @@ export function buildPivotFromAppData(
     const totals = provinceComparisonFor(month).provinces[province] ??= { grossPay: 0, roster: 0 };
     totals[side] += amount;
   };
-  // Roster amount of each employee by province, to split their pooled Gross Pay.
-  const rosterProvinceShares = new Map<string, Map<string, number>>();
+  // Roster provinces of each employee, to place their pooled Gross Pay.
+  const rosterProvinceTallies = new Map<string, RosterProvinceTally>();
   const coverageByMonth = new Map<string, { ids: Set<string>; hasUnknown: boolean }>();
   const employeeDifferences = new Map<string, Map<string, number>>();
   const comparisonFor = (month: string) =>
@@ -750,10 +787,7 @@ export function buildPivotFromAppData(
         provinceComparisonFor(month).conflictingRoster += amount;
       }
       if (employeeId) {
-        const key = `${month}|${employeeId}`;
-        const shares = rosterProvinceShares.get(key) ?? new Map<string, number>();
-        shares.set(province, (shares.get(province) ?? 0) + amount);
-        rosterProvinceShares.set(key, shares);
+        tallyRosterProvince(rosterProvinceTallies, `${month}|${employeeId}`, province, amount, !!allocation.fromTachTinh);
       }
     }
     if (allocations.length) coverageByMonth.set(month, { ids, hasUnknown });
@@ -919,17 +953,11 @@ export function buildPivotFromAppData(
     if (!coverage || (!coverage.hasUnknown && employeeId && !coverage.ids.has(employeeId))) {
       comparison.pendingGrossPay += pooledAmount;
     }
-    // Mã AE such as MKT HY names the province (method 2). Generic MKT Local
-    // North follows the employee's Roster provinces (method 1), split by
-    // their Roster amounts so the provinces still add up to Gross Pay.
-    const directProvince = provinceForRow(row);
-    const shares = directProvince ? undefined : rosterProvinceShares.get(`${normalizePivotMonth(month)}|${employeeId}`);
-    const shareTotal = shares ? [...shares.values()].reduce((sum, amount) => sum + amount, 0) : 0;
-    if (shares && shareTotal !== 0) {
-      for (const [province, amount] of shares) addProvinceAmount(month, province, "grossPay", pooledAmount * amount / shareTotal);
-    } else {
-      addProvinceAmount(month, directProvince, "grossPay", pooledAmount);
-    }
+    // The same single province as the Gross Pay table's Tỉnh column: the Mã AE
+    // (method 2), else the employee's TÁCH TỈNH (method 1).
+    const province = provinceForRow(row) ||
+      rosterProvinceOf(rosterProvinceTallies.get(`${normalizePivotMonth(month)}|${employeeId}`));
+    addProvinceAmount(month, province, "grossPay", pooledAmount);
     // The consolidated MKT charge is only a comparison source. Retain the
     // row's other charges and add MKT amounts from Roster below.
     addGrossPay({ ...entry, amounts: hasOtherCharges ? otherCharges : {}, total: total - pooledAmount });

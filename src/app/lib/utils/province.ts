@@ -180,10 +180,14 @@ export function provinceForRow(row: Row | null | undefined, rosterProvince?: Row
   return provinceForMktRow(row) || business || rosterProvince?.(row) || "";
 }
 
+/** The Roster row's own TÁCH TỈNH cell, normalized. Blank when the cell is empty. */
+export function rosterRowTachTinh(row: Row): string {
+  return normalizeProvinceName(row.tachTinh ?? row["TÁCH TỈNH"] ?? row["Tách tỉnh"]);
+}
+
 /** Province of one MKT Roster row: TÁCH TỈNH, else its Charge To Center. */
 export function provinceForRosterRow(row: Row): string {
-  return normalizeProvinceName(row.tachTinh ?? row["TÁCH TỈNH"] ?? row["Tách tỉnh"]) ||
-    provinceForL07(rowL07(row)) || provinceForBusiness(rowBusiness(row));
+  return rosterRowTachTinh(row) || provinceForL07(rowL07(row)) || provinceForBusiness(rowBusiness(row));
 }
 
 /** Display copy with the derived province; the stored row is never modified. */
