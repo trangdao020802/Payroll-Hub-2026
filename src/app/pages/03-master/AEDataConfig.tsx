@@ -54,6 +54,12 @@ import {
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { ColumnMappingDialog } from "./components/ColumnMappingDialog";
+import { MasterProcessDialog } from "./components/MasterProcessDialog";
+import {
+  defaultMasterProcessSelection,
+  needsMasterProcessChoice,
+  processableMasterInputs,
+} from "../../lib/utils/master-process-selection";
 import { ConfirmDialog } from "../../components/shared/ConfirmDialog";
 import {
 
@@ -615,11 +621,11 @@ export function AEDataConfig({
     }
 
     toast.success(
-      `Đã tải ${uploadedCount} file lên danh sách. Bấm “Xử lý dữ liệu” khi bạn muốn bắt đầu xử lý.`,
+      `Đã tải ${uploadedCount} file lên danh sách. Bấm “Xử lý” để chạy các file mới; file đã xử lý trước đó được giữ nguyên trừ khi bạn chọn xử lý lại.`,
     );
   };
 
-  const processAEData = () => processMasterAEData({
+  const processAEData = (targets?: AERow[]) => processMasterAEData({
     appData,
     updateAppData,
     preparedMasterFiles: preparedMasterFilesRef.current,
@@ -632,7 +638,19 @@ export function AEDataConfig({
       if (onSwitchToFinal) onSwitchToFinal();
       else navigate("/master-ae");
     },
-  });
+  }, targets);
+
+  // Processing a file again replaces the rows it produced, edits included.
+  // When some files were processed before, ask which ones to run, new files ticked.
+  const [processSelection, setProcessSelection] = useState<Set<string> | null>(null);
+  const processableInputs = processableMasterInputs(appData.Ae_Global_Inputs);
+  const requestProcessAEData = () => {
+    if (!needsMasterProcessChoice(appData.Ae_Global_Inputs)) {
+      void processAEData();
+      return;
+    }
+    setProcessSelection(defaultMasterProcessSelection(appData.Ae_Global_Inputs));
+  };
 
   return (
     <motion.div
@@ -737,7 +755,7 @@ export function AEDataConfig({
               />
 
               <button
-                onClick={() => processAEData()}
+                onClick={requestProcessAEData}
                 disabled={isProcessing}
                 className="master-header-action flex items-center gap-1.5 rounded-full bg-primary px-4 text-[11px] font-bold uppercase tracking-wide text-primary-foreground shadow-sm transition-all hover:brightness-95 active:scale-[0.98] disabled:opacity-50"
               >
@@ -1076,7 +1094,7 @@ export function AEDataConfig({
                               <Check className="w-3.5 h-3.5 shrink-0" />
                               <span className="whitespace-nowrap">Thành công</span>
                             </div>
-                          ) : row.status === "ready" ? (
+                          ) : row.status === "ready" || row.status === "Uploaded" ? (
                             <div className="flex items-center gap-1.5 text-foreground/50 bg-foreground/5 px-3 py-1 rounded-full text-[0.6875rem] font-bold uppercase tracking-wider border border-border">
                               <div className="w-1.5 h-1.5 rounded-full bg-foreground/30 shrink-0" />
                               <span className="whitespace-nowrap">Sẵn sàng</span>
@@ -1160,7 +1178,7 @@ export function AEDataConfig({
           <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={() => processAEData()}
+              onClick={requestProcessAEData}
               disabled={isProcessing}
               className="group rounded-full p-1.5 text-primary/40 transition-all hover:bg-primary/10 hover:text-primary disabled:opacity-50"
               title="Xử lý dữ liệu các file đã tải"
@@ -1301,6 +1319,17 @@ export function AEDataConfig({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <MasterProcessDialog
+        inputs={processableInputs}
+        selection={processSelection}
+        onSelectionChange={setProcessSelection}
+        onCancel={() => setProcessSelection(null)}
+        onConfirm={(targets) => {
+          setProcessSelection(null);
+          void processAEData(targets);
+        }}
+      />
 
       <Dialog open={showDialog} onOpenChange={setShowDialog}>
         <DialogContent className="max-w-2xl border border-primary/10 shadow-2xl bg-card text-card-foreground rounded-2xl p-6 max-h-[80vh] flex flex-col">

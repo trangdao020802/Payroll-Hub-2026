@@ -52,6 +52,10 @@ Trong sheet Roster của nguồn có L07 **MKT LOCAL NORTH**, cột **Class**, *
 
 Khi **Center/L07 = MKT LOCAL NORTH**, đây là nhóm nguồn; **Class**, **Charge to Center** và **Charge to Center MKT** là tên tương đương của trung tâm nhận chi phí. Nếu có cột Charge to Center riêng thì vẫn ưu tiên giá trị đó. Mẫu cũ dùng Center chứa trung tâm nhận chi phí cụ thể vẫn được đọc như trước. Giá trị phân bổ đã chỉnh tay, kể cả chủ động để trống, được giữ khi tính lại. Class của Roster trung tâm thông thường không được đổi thành cột phân bổ MKT.
 
+## Setting Master · Chọn file để xử lý
+
+Nút **Xử lý** ở Setting Master không còn chạy lại mọi file trong danh sách. Nếu danh sách đã có file xử lý thành công trước đó, app mở hộp thoại **Chọn file để xử lý**: file mới và file lỗi lần trước được chọn sẵn, file đã xử lý thì không. Bấm **Xử lý N file** để chỉ chạy các file đã chọn; dữ liệu (kể cả chỉnh sửa) của file không chọn được giữ nguyên. Muốn xử lý lại file cũ thì tích file đó (hoặc **Chọn tất cả**); hộp thoại sẽ cảnh báo rằng dữ liệu của file đó trong tháng tương ứng sẽ được thay bằng dữ liệu gốc. Khi chưa có file nào xử lý xong, nút Xử lý chạy tất cả như trước, không hỏi.
+
 ## Master · Cột Tỉnh
 
 Mọi bảng Master (Gross Pay, Deductions, Bulk Payment, Pivot Master) có cột **Tỉnh** đặt ngay sau L07. Tỉnh được tra từ L07 theo danh sách trung tâm của Bulk Payment trong `src/app/lib/utils/province.ts` (ví dụ `HN0007.VQN` → HÀ NỘI, `VIN001.CTG` → NGHỆ AN, `Hai Phong` → HẢI PHÒNG; CAMBRIDGE, CONTEST và AA giữ nguyên tên). Mã viết tắt đã có trong danh mục trung tâm, như `HP1.LHP`, cũng được nhận.
