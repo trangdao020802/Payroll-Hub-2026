@@ -64,7 +64,7 @@ Cột chỉ để xem, lọc, sắp xếp và xuất Excel: không sửa đượ
 
 Dòng có L07 là MKT Local North (kể cả `MKT LOCAL NORTH_HP/_TH/_TN/_PT`) được tách tỉnh như sau:
 
-1. **Mã AE ghi sẵn tỉnh** (cột Mã AE của Sheet 1 file FINAL NORTH theo tháng): MKT HY → HƯNG YÊN, MKT BN → BẮC NINH, MKT QN → QUẢNG NINH, MKT VP → VĨNH PHÚC, MKT VINH → NGHỆ AN, MKT HP → HẢI PHÒNG. BU chỉ thuộc một tỉnh (APT, ATH, ATN) cũng cho ra tỉnh.
+1. **Mã AE ghi sẵn tỉnh** (cột Mã AE của Sheet 1 file FINAL NORTH theo tháng): MKT HN → HÀ NỘI, MKT HY → HƯNG YÊN, MKT BN → BẮC NINH, MKT QN → QUẢNG NINH, MKT VP → VĨNH PHÚC, MKT VINH → NGHỆ AN, MKT HP → HẢI PHÒNG. BU chỉ thuộc một tỉnh (APT, ATH, ATN) cũng cho ra tỉnh.
 2. **Mã AE = MKT LOCAL NORTH**: lấy cột **TÁCH TỈNH** trong sheet Roster/Q_Roster của file MKT Local North, theo cùng mã nhân viên và cùng tháng. Tên cột và giá trị không phân biệt hoa thường hay dấu (`Tách tỉnh`, `TACH_TINH`, `ha noi`, `Thanh Hoá` đều nhận). Dòng Roster để trống TÁCH TỈNH lấy tỉnh của Charge To Center. Người làm ở nhiều tỉnh hiển thị dạng `HÀ NỘI / BẮC NINH`, tỉnh có số tiền Roster lớn hơn đứng trước.
 
 Nút **Đối chiếu MKT** ở Pivot Master có thêm bảng **Theo tỉnh**: Gross Pay, Roster và Roster − Gross Pay của từng tỉnh. Gross Pay của người có Mã AE MKT LOCAL NORTH được chia theo tỷ lệ tiền Roster của chính người đó ở từng tỉnh, nên tổng các tỉnh luôn bằng tổng Gross Pay (FINAL NORTH) và tổng Roster (file MKT Local North). Gross Pay chưa có Roster nằm ở dòng "Chưa rõ tỉnh". Bảng cũng báo số tiền Roster có TÁCH TỈNH khác tỉnh của Charge To Center.

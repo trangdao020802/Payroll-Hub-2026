@@ -186,8 +186,8 @@ test("Roster TÁCH TỈNH values are read and normalized whatever their case or 
 
 test("MKT Mã AE other than MKT LOCAL NORTH names its province", () => {
   assert.deepEqual(
-    ["MKT HY", "mkt bn", "MKT QN", "MKT VP", "MKT VINH", "MKT HP", "MKT LOCAL NORTH_HP"].map(provinceForMktAe),
-    ["HƯNG YÊN", "BẮC NINH", "QUẢNG NINH", "VĨNH PHÚC", "NGHỆ AN", "HẢI PHÒNG", "HẢI PHÒNG"],
+    ["MKT HN", "MKT HY", "mkt bn", "MKT QN", "MKT VP", "MKT VINH", "MKT HP", "MKT LOCAL NORTH_HP"].map(provinceForMktAe),
+    ["HÀ NỘI", "HƯNG YÊN", "BẮC NINH", "QUẢNG NINH", "VĨNH PHÚC", "NGHỆ AN", "HẢI PHÒNG", "HẢI PHÒNG"],
   );
   assert.equal(provinceForMktAe("MKT LOCAL NORTH"), "");
   // Gross Pay keeps Mã AE in _rawAE; Deductions in its Mã AE column.
@@ -207,6 +207,7 @@ test("MKT LOCAL NORTH rows take the provinces of the same employee's Roster for 
   assert.equal(provinceForRow(mktGross("9", "MKT LOCAL NORTH", "MKT LOCAL NORTH", 1), resolve), "");
   // Mã AE wins over the Roster; Deductions and Bulk Payment follow the same rows.
   assert.equal(provinceForRow(mktGross("1", "MKT LOCAL NORTH", "MKT BN", 1), resolve), "BẮC NINH");
+  assert.equal(provinceForRow(mktGross("1", "MKT LOCAL NORTH", "MKT HN", 1), resolve), "HÀ NỘI");
   assert.equal(withProvince({ L07: "MKT LOCAL NORTH", "ID Number": "2", "Tháng báo cáo": MKT_MONTH }, resolve)[PROVINCE_COLUMN], "THANH HÓA");
   const transaction = createTransactionProvinceResolver([[mktGross("1", "MKT LOCAL NORTH", "MKT LOCAL NORTH", 1)]], resolve);
   assert.equal(transaction({ "Document ID": "1" }), "HÀ NỘI / BẮC NINH");

@@ -97,6 +97,7 @@ export function normalizeProvinceName(value: unknown): string {
 
 // Mã AE of a MKT Local row in FINAL NORTH Sheet 1 that already names its province.
 const PROVINCE_BY_MKT_AE: Readonly<Record<string, string>> = Object.freeze({
+  HN: "HÀ NỘI",
   HY: "HƯNG YÊN",
   BN: "BẮC NINH",
   QN: "QUẢNG NINH",
@@ -107,10 +108,10 @@ const PROVINCE_BY_MKT_AE: Readonly<Record<string, string>> = Object.freeze({
   HP: "HẢI PHÒNG",
 });
 
-/** "MKT HY" → HƯNG YÊN … "MKT HP" (and its L07 MKT LOCAL NORTH_HP) → HẢI PHÒNG. Blank otherwise. */
+/** "MKT HN" → HÀ NỘI … "MKT HP" (and its L07 MKT LOCAL NORTH_HP) → HẢI PHÒNG. Blank otherwise. */
 export function provinceForMktAe(value: unknown): string {
   const name = plainUpper(value).replace(/[^A-Z0-9]+/g, " ").trim();
-  const match = name.match(/^MKT(?: LOCAL NORTH)? (VINH|VIN|HY|BN|QN|VP|NA|HP)\d*(?: |$)/);
+  const match = name.match(/^MKT(?: LOCAL NORTH)? (VINH|VIN|HN|HY|BN|QN|VP|NA|HP)\d*(?: |$)/);
   return match ? PROVINCE_BY_MKT_AE[match[1]] : "";
 }
 
