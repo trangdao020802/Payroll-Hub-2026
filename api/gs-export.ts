@@ -438,6 +438,9 @@ export default async function handler(req: any, res: any) {
               });
               rows = valuesRes.data.values || [];
             }
+            if (typedRoster && !looksLikeRosterValues(rows)) {
+              throw new Error("Tab nguồn không có tiêu đề Roster hợp lệ; dữ liệu cũ được giữ lại.");
+            }
             
             // Convert 2D array to CSV
             csvText = rows.map(row => 
@@ -555,6 +558,9 @@ export default async function handler(req: any, res: any) {
       throw new Error("Không thể tải Google Sheet.");
     }
 
+    if (typedRoster && !looksLikeRosterValues(parseCsvPreview(csvText))) {
+      throw new Error("Không xác minh được dữ liệu Roster từ Google Sheets; giữ dữ liệu cũ.");
+    }
     if (looksLikeHtmlPayload(csvText)) {
       throw new Error(
         "Google Sheet trả về trang HTML thay vì dữ liệu. Vui lòng kiểm tra quyền chia sẻ file.",
