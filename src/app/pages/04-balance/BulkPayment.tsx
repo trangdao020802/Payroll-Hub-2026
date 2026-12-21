@@ -15,10 +15,14 @@ import {
   splitTransactionRowByProvince,
 } from "../../lib/utils/province";
 import { createMktRosterProvinceResolver } from "../../lib/utils/pivot-utils";
+import { grossPayReportTable } from "../../lib/utils/gross-pay-snapshot";
+import { withTransactionDisplayFields } from "../../lib/utils/transaction-display";
 import {
-  canonicalTransactionHeaders,
-  withCanonicalTransactionDocumentId,
-} from "../../lib/utils/transaction-history";
+  TRANSACTION_MONTH_COLUMN,
+  paidTransactionMonths,
+  withTransactionMonth,
+} from "../../lib/utils/transaction-all-months";
+import { canonicalTransactionHeaders } from "../../lib/utils/transaction-history";
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unused-vars */
 import React, { useState, useCallback, useMemo, useEffect } from "react";
 import { useAppData } from "../../lib/contexts/AppDataContext";
@@ -765,55 +769,12 @@ export function BulkPayment({
   );
 
   const displayBankExportData = useMemo(() => {
-    const rows = bankExportData || [];
-    const sheet1Rows = grossPay?.data || [];
+    const grossRows = grossPay?.data || [];
     const holdRows = appData.Hold_AE?.data || [];
     const resolveProvince = createTransactionProvinceResolver([
-      sheet1Rows, holdRows, appData.Bank_North_AE?.data || [],
+      grossRows, holdRows, appData.Bank_North_AE?.data || [],
     ], mktRosterProvince);
-
-    return rows.map((row: any) => {
-      const canonical = {...withCanonicalTransactionDocumentId(row)};
-      if (!canonical.BU && !canonical.Business) {
-        let bu = String(row["_fileBank"] || row["Business"] || row["BU"] || "").trim();
-        if (!bu) {
-          const docId = String(canonical["Document ID"] || canonical["ID Number"] || "").trim();
-          const accNo = String(canonical["Beneficiary Account No."] || canonical["Bank Account Number"] || "").trim();
-          if (docId || accNo) {
-            const matchedS1 = sheet1Rows.find((s: any) => {
-              const sDoc = String(s["ID Number"] || s["CCCD"] || s["Document ID"] || "").trim();
-              const sAcc = String(s["Bank Account Number"] || s["Beneficiary Account No."] || "").trim();
-              return (docId && sDoc === docId) || (accNo && sAcc === accNo);
-            });
-            if (matchedS1) {
-              bu = matchedS1.Business || matchedS1.BU || "";
-            } else {
-              const matchedHold = holdRows.find((h: any) => {
-                const hDoc = String(h["ID Number"] || h["CCCD"] || h["Document ID"] || "").trim();
-                const hAcc = String(h["Bank Account Number"] || h["Beneficiary Account No."] || "").trim();
-                return (docId && hDoc === docId) || (accNo && hAcc === accNo);
-              });
-              if (matchedHold) {
-                bu = matchedHold.Business || matchedHold.BU || "";
-              }
-            }
-          }
-        }
-        if (!bu) {
-          const det = String(row["Payment details"] || row["Beneficiary Name"] || "").toUpperCase();
-          if (det.includes("AHP") || det.includes("HAI PHONG") || det.includes("HAIPHONG")) bu = "AHP";
-          else if (det.includes("ATH") || det.includes("THANH HOA")) bu = "ATH";
-          else if (det.includes("ATN") || det.includes("THAI NGUYEN")) bu = "ATN";
-          else if (det.includes("APT") || det.includes("PHU THO")) bu = "APT";
-          else bu = "AHN";
-        }
-        if (bu === "AHN_HP") bu = "AHP";
-        canonical.BU = bu;
-      }
-      // Display-only province from the beneficiary's L07; never saved to the transaction.
-      canonical[PROVINCE_COLUMN] = resolveProvince(canonical);
-      return canonical;
-    });
+    return withTransactionDisplayFields(bankExportData || [], { grossRows, holdRows, resolveProvince });
   }, [bankExportData, grossPay, appData.Hold_AE?.data, appData.Bank_North_AE?.data, mktRosterProvince]);
 
   // Table view only: a transfer to someone paid in several provinces shows one
@@ -834,6 +795,56 @@ export function BulkPayment({
     });
     return { transactionTableRows: rows, splitTransactionSources: sources };
   }, [displayBankExportData, grossPay, mktRosterProvince, appData.globalMonth]);
+
+  // "Tất cả tháng": every month with a Batch Payment in one read-only table.
+  // The selected month keeps its live rows; the bank file and counts stay per month.
+  const [showAllMonths, setShowAllMonths] = useState(false);
+  const [allMonthsPeriod, setAllMonthsPeriod] = useState("");
+  const paidMonths = useMemo(
+    () => paidTransactionMonths(appData.TransactionMonthCache, masterPeriod, bankExportData || []),
+    [appData.TransactionMonthCache, masterPeriod, bankExportData],
+  );
+  // A picked month that no longer has payments falls back to all months.
+  const allMonthsSelection = paidMonths.find((month) => month.period === allMonthsPeriod);
+  const selectedAllMonthsPeriod = allMonthsSelection?.period || "";
+  const allMonthsTableRows = useMemo(() => {
+    if (!showAllMonths) return [];
+    const currentGross = grossPay?.data || [];
+    const holdRows = appData.Hold_AE?.data || [];
+    const bankRows = appData.Bank_North_AE?.data || [];
+    return paidMonths
+      .filter((month) => !selectedAllMonthsPeriod || month.period === selectedAllMonthsPeriod)
+      .flatMap((month) => {
+        if (month.period === masterPeriod) return withTransactionMonth(transactionTableRows, month);
+        // Other months use their own Gross Pay and MKT roster when they were saved.
+        const monthGross = grossPayReportTable(
+          { Sheet1_AE: appData.Sheet1_AE, SavedGrossPayByMonth: appData.SavedGrossPayByMonth },
+          month.label,
+        )?.data || [];
+        const rosterProvince = createMktRosterProvinceResolver(appData.Master_Roster || [], month.label);
+        const resolveProvince = createTransactionProvinceResolver(
+          [monthGross, currentGross, holdRows, bankRows],
+          rosterProvince,
+        );
+        const splitByProvince = createTransactionProvinceSplitter(
+          monthGross,
+          (row) => provinceForRow(row, rosterProvince),
+          month.label,
+        );
+        const rows = withTransactionDisplayFields(month.rows, {
+          grossRows: monthGross.length ? monthGross : currentGross,
+          holdRows,
+          resolveProvince,
+        }).flatMap((row, index) =>
+          splitTransactionRowByProvince(row, splitByProvince(row), `${row.id ?? index}#${index}`),
+        );
+        return withTransactionMonth(rows, month);
+      });
+  }, [
+    showAllMonths, selectedAllMonthsPeriod, paidMonths, masterPeriod, transactionTableRows, grossPay,
+    appData.Hold_AE?.data, appData.Bank_North_AE?.data, appData.Master_Roster,
+    appData.Sheet1_AE, appData.SavedGrossPayByMonth,
+  ]);
 
   const sourceTransaction = useCallback(
     (row: any) => (row?._provinceSplitOf && splitTransactionSources.get(row._provinceSplitOf)) || row,
@@ -1992,15 +2003,23 @@ export function BulkPayment({
     [columns],
   );
 
+  const tableColumns = useMemo(
+    () => showAllMonths
+      ? [{ key: TRANSACTION_MONTH_COLUMN, label: TRANSACTION_MONTH_COLUMN, type: "text" as const, align: "left" as const, readOnly: true }, ...columns]
+      : columns,
+    [showAllMonths, columns],
+  );
+  const visibleTransactionRows = showAllMonths ? allMonthsTableRows : transactionTableRows;
+
   useEffect(() => registerTableExport("master-transaction", () => ({
     schema: {
-      columns: columns
+      columns: tableColumns
         .filter((c) => !c.key.startsWith("_") && !/tháng\s*báo\s*cáo/i.test(c.key))
         .map((c) => ({ key: c.key, label: c.label, type: c.type })),
       hiddenColumns: [],
     },
-    rows: transactionTableRows,
-  })), [columns, transactionTableRows]);
+    rows: visibleTransactionRows,
+  })), [tableColumns, visibleTransactionRows]);
 
   return (
     <motion.div
@@ -3345,7 +3364,7 @@ export function BulkPayment({
         </div>
         {/* Dynamic Display based on empty status & current selected tab */}
         {historyHasExceptions && !viewingHistorySource && reconciliationAudit.matchedCount > 0 && <p className="px-3 py-1 text-[10px] text-muted-foreground">Đã ẩn {reconciliationAudit.matchedCount} dòng đối chiếu tiền khớp để tập trung kiểm tra STK và ID.</p>}
-        {viewingHistorySource ? null : displayBankExportData.length === 0 ? (
+        {viewingHistorySource ? null : displayBankExportData.length === 0 && !(showAllMonths && rightPanelTab === "table") ? (
           <div className="flex-1 flex flex-col items-center justify-center text-primary/10 bg-slate-50/20 p-8 select-none">
             <div className="max-w-xl w-full flex flex-col items-center text-center">
               <h3 className="font-serif text-2xl text-slate-800 font-bold mb-2">
@@ -3372,6 +3391,16 @@ export function BulkPayment({
                     : "TẠO BẢNG KÊ RECONCILIATION NGAY"}
                 </span>
               </button>
+              {rightPanelTab === "table" && paidMonths.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllMonths(true)}
+                  className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-full border border-border px-4 text-xs font-semibold whitespace-nowrap text-foreground hover:bg-muted active:scale-[0.98]"
+                >
+                  <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                  Xem tất cả tháng ({paidMonths.length})
+                </button>
+              )}
             </div>
           </div>
         ) : (
@@ -3438,15 +3467,61 @@ export function BulkPayment({
                       <FilterX className="h-3.5 w-3.5" aria-hidden="true" />
                       Bỏ lọc
                     </button>
+                    <div className="ml-auto flex items-center gap-2">
+                      {showAllMonths && (
+                        <>
+                          <label htmlFor="batch-payment-month" className="sr-only">Tháng thanh toán</label>
+                          <select
+                            id="batch-payment-month"
+                            value={selectedAllMonthsPeriod}
+                            onChange={(event) => setAllMonthsPeriod(event.target.value)}
+                            className="h-8 rounded-full border border-border bg-background px-3 text-xs font-semibold tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                          >
+                            <option value="">Tất cả · {paidMonths.length} tháng</option>
+                            {paidMonths.map((month) => (
+                              <option key={month.period} value={month.period}>
+                                {month.label} · {month.rows.length} GD
+                              </option>
+                            ))}
+                          </select>
+                          <span className="hidden xl:inline text-[11px] font-semibold tabular-nums text-muted-foreground whitespace-nowrap" role="status">
+                            {(allMonthsSelection ? allMonthsSelection.rows.length : paidMonths.reduce((sum, month) => sum + month.rows.length, 0)).toLocaleString("vi-VN")} giao dịch ·{" "}
+                            {formatMoneyVND(allMonthsSelection ? allMonthsSelection.total : paidMonths.reduce((sum, month) => sum + month.total, 0))}
+                          </span>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        aria-pressed={showAllMonths}
+                        onClick={() => setShowAllMonths((value) => !value)}
+                        disabled={!showAllMonths && paidMonths.length === 0}
+                        className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold whitespace-nowrap active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed ${
+                          showAllMonths
+                            ? "border-primary bg-primary text-primary-foreground hover:bg-primary/90"
+                            : "border-border text-foreground hover:bg-muted"
+                        }`}
+                        title={showAllMonths
+                          ? "Quay về Batch Payment của tháng đang chọn để sửa và xuất file ngân hàng"
+                          : "Xem giao dịch của tất cả các tháng đã có Batch Payment (chỉ xem)"}
+                      >
+                        <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                        {showAllMonths ? "Tháng đang chọn" : "Tất cả tháng"}
+                      </button>
+                    </div>
                   </div>
+                  {showAllMonths && (
+                    <p className="shrink-0 border-b border-border bg-muted/40 px-3 py-1 text-[11px] text-muted-foreground">
+                      Đang xem giao dịch của mọi tháng đã có Batch Payment, chỉ xem. Muốn sửa, xoá hay xuất file ngân hàng thì bấm “Tháng đang chọn”.
+                    </p>
+                  )}
                   <DataTable
                     ref={transactionTableRef}
-                    columns={columns}
-                    data={transactionTableRows}
-                    onCellChange={handleTransactionTableCellChange}
-                    onDeleteRow={handleTransactionTableDeleteRow}
-                    onDeleteRows={handleTransactionTableDeleteRows}
-                    isEditable={true}
+                    columns={tableColumns}
+                    data={visibleTransactionRows}
+                    onCellChange={showAllMonths ? undefined : handleTransactionTableCellChange}
+                    onDeleteRow={showAllMonths ? undefined : handleTransactionTableDeleteRow}
+                    onDeleteRows={showAllMonths ? undefined : handleTransactionTableDeleteRows}
+                    isEditable={!showAllMonths}
                     externalSearchTerm={searchTerm}
                     onExternalSearchChange={setSearchTerm}
                     onColumnFiltersChange={setTransactionHasFilters}

@@ -71,6 +71,12 @@ Nút **Đối chiếu MKT** ở Pivot Master có thêm bảng **Theo tỉnh**: G
 
 File MKT Local North đã tải trước bản này cần được tải lên và xử lý lại ở Setting Master để app đọc được cột TÁCH TỈNH.
 
+## Bulk Payment · Tất cả tháng
+
+Nút **Tất cả tháng** trên thanh công cụ của bảng Bulk Payment hiện giao dịch của mọi tháng đã có Batch Payment trong một bảng, tháng mới nhất trước, với cột **Tháng thanh toán** ở đầu. Ô chọn bên cạnh lọc về một tháng và ghi số giao dịch và tổng tiền đang xem. Tháng đang chọn lấy đúng các dòng trên màn hình (kể cả chỉnh sửa chưa lưu); tháng khác lấy bản làm việc trên máy này, nếu không có thì lấy bản đã lưu trong kho Payroll. Tỉnh và cách tách nhiều tỉnh của mỗi tháng dùng Gross Pay và Roster MKT đã lưu của chính tháng đó; tháng chưa lưu Gross Pay thì tra Tỉnh theo dữ liệu tháng đang chọn và không tách.
+
+Chế độ này chỉ để xem, lọc, tìm kiếm và xuất Excel bảng đang xem. Muốn sửa, xoá hay xuất file ngân hàng thì bấm **Tháng đang chọn** để quay về Batch Payment của tháng trên thanh tháng. Khi tháng đang chọn chưa có Batch Payment, màn hình trống có nút **Xem tất cả tháng**.
+
 ## Lưu ý Quan trọng khi Deploy lên Vercel và Đồng bộ Supabase
 
 Khi deploy ứng dụng lên Vercel, nếu bạn gặp lỗi không thể lưu dữ liệu hay đồng bộ (sync) lên Supabase, nguyên nhân phổ biến nhất là **thiếu hoặc chưa cấu hình đúng các Biến Môi trường (Environment Variables)** trên bảng điều khiển (Dashboard) của Vercel.
