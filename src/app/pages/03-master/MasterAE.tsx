@@ -71,6 +71,7 @@ import { formatVNRobust } from "../../lib/utils/format-utils";
 import { Button } from "../../components/ui/button";
 import { useMasterAELogic, MasterAETab } from "../../hooks/useMasterAELogic";
 import { BulkPayment } from "../04-balance/BulkPayment";
+import { PROVINCE_COLUMN, insertProvinceColumn, provinceForRow } from "../../lib/utils/province";
 import { HoldAETable } from "./components/HoldAETable";
 
 import { AEDataConfig } from "./AEDataConfig";
@@ -396,6 +397,8 @@ export function MasterAE({ initialTab }: { initialTab?: MasterAETab } = {}) {
       // Map data to ensure "Tháng báo cáo" is correctly populated
       const mappedData = raw.data.map((r: any, sourceIndex: number) => {
         const mappedRow = { ...r, _originalIndex: sourceIndex };
+        // Display-only: derived from L07 and never written back to the source row.
+        if (activeTab !== "BulkPayment") mappedRow[PROVINCE_COLUMN] = provinceForRow(r);
         if (activeTab === "Sheet1_AE") {
           mappedRow["Tháng báo cáo"] = grossPayTableMonth(r, currentPeriodVal);
           return mappedRow;
@@ -654,7 +657,7 @@ export function MasterAE({ initialTab }: { initialTab?: MasterAETab } = {}) {
       finalHeaders.push(noteCol);
     }
 
-    cleanHeaders = finalHeaders;
+    cleanHeaders = activeTab === "BulkPayment" ? finalHeaders : insertProvinceColumn(finalHeaders);
 
     return cleanHeaders
       .map((header: string) => {
@@ -716,7 +719,7 @@ export function MasterAE({ initialTab }: { initialTab?: MasterAETab } = {}) {
         
         if (isLabel) type = "label";
 
-        const isReadOnly =
+        const isReadOnly = header === PROVINCE_COLUMN || (
           activeTab === "Hold_AE" &&
           [
             "Tháng báo cáo",
@@ -724,7 +727,7 @@ export function MasterAE({ initialTab }: { initialTab?: MasterAETab } = {}) {
             "Trạng thái",
             "Tháng phát sinh",
             "Tình trạng thanh toán",
-          ].includes(header);
+          ].includes(header));
 
         let renderOption:
           | ((value: any, row: any) => React.ReactNode)

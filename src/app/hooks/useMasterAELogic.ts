@@ -4,6 +4,7 @@ import { useState, useCallback } from "react";
 import { useAppData } from "../lib/contexts/AppDataContext";
 import { toast } from "sonner";
 import { resolveMultiOrSingleAE, resolveMktAndCenterL07 } from "../lib/utils/center-utils";
+import { PROVINCE_COLUMN } from "../lib/utils/province";
 import { formatIdNumber, parseMoneyToNumber, removeVietnameseTones } from "../lib/utils/data-utils";
 import { clearMasterTableData } from "../lib/utils/data-clear-scopes";
 
@@ -93,7 +94,7 @@ export function useMasterAELogic(initialTab?: MasterAETab) {
       columnKey: string,
       value: string | number | null,
     ) => {
-      if (tab === "BulkPayment") return;
+      if (tab === "BulkPayment" || columnKey === PROVINCE_COLUMN) return;
       if (
         tab === "Hold_AE" &&
         ["Tháng báo cáo"].includes(

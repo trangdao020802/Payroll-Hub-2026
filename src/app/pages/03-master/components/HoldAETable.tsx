@@ -61,6 +61,7 @@ import {
   sortMissingDeductionsSourceNotesFirst,
 } from "../../../lib/utils/deductions-sheet-source";
 import { TransactionReferenceCell } from "../../../components/TransactionReferenceCell";
+import { PROVINCE_COLUMN, insertProvinceColumn, withProvince } from "../../../lib/utils/province";
 import {
   applyBulkReconciliationReferenceSync,
   getTransactionReferenceField,
@@ -204,7 +205,7 @@ export const HoldAETable = forwardRef<any, HoldAETableProps>(
     const holdTransactions = useMemo(() => createHoldTransactionReconciler(), []);
 
     // 2. Filter data up to the current active period
-    const filteredData = useMemo(() => {
+    const sourceDisplayData = useMemo(() => {
       const raw = appData.Hold_AE || { headers: [], data: [] };
       if (currentHoldSnapshot?.displayRows) return {...raw,
         headers: currentHoldSnapshot.displayHeaders || raw.headers,
@@ -232,6 +233,13 @@ export const HoldAETable = forwardRef<any, HoldAETableProps>(
         )),
       };
     }, [appData.Hold_AE, appData.globalMonth, parseToMonthIndex, projectDisplayRow, prioritizeRows, holdTransactions, currentHoldSnapshot]);
+
+    // Province is display-only: saved snapshots and carryover use sourceDisplayData.
+    // Edits and deletes still resolve the source row by index/identity.
+    const filteredData = useMemo(() => ({
+      ...sourceDisplayData,
+      data: sourceDisplayData.data.map(row => withProvince(row)),
+    }), [sourceDisplayData]);
 
     const [tableSummaryState, setTableSummaryState] = React.useState<{
       source: any[] | null;
@@ -273,7 +281,7 @@ export const HoldAETable = forwardRef<any, HoldAETableProps>(
           );
           return;
         }
-        if (["Tháng báo cáo"].includes(columnKey)) {
+        if (["Tháng báo cáo", PROVINCE_COLUMN].includes(columnKey)) {
           return;
         }
 
@@ -549,7 +557,7 @@ export const HoldAETable = forwardRef<any, HoldAETableProps>(
       if (noteCol) finalHeaders.push(noteCol);
       else finalHeaders.push("Note");
 
-      headers = finalHeaders;
+      headers = insertProvinceColumn(finalHeaders);
 
       return headers
         .map((header: string) => {
@@ -603,6 +611,7 @@ export const HoldAETable = forwardRef<any, HoldAETableProps>(
           if (isLabel) type = "label";
 
           const isReadOnly = [
+            PROVINCE_COLUMN,
             "Tháng báo cáo",
             "Nghiệp vụ",
             "Trạng thái",
@@ -829,7 +838,7 @@ export const HoldAETable = forwardRef<any, HoldAETableProps>(
       const savedAt = new Date().toISOString();
       const nextMonth = getNextPayrollMonth(currentReportMonth)?.dot;
       const carryoverPreview = carryEligibleHoldsToNextMonth({
-        sourceRows: filteredData.data,
+        sourceRows: sourceDisplayData.data,
         existingRows: appData.Hold_AE?.data || [],
         reportMonth: currentReportMonth,
         createdAt: savedAt,
@@ -839,7 +848,7 @@ export const HoldAETable = forwardRef<any, HoldAETableProps>(
       updateAppData((prev: any) => {
         if (isDeductionsMonthLocked(prev.HoldCarrySnapshots, currentReportMonth)) return prev;
         const holdCarryover = carryEligibleHoldsToNextMonth({
-          sourceRows: filteredData.data,
+          sourceRows: sourceDisplayData.data,
           existingRows: prev.Hold_AE?.data || [],
           reportMonth: currentReportMonth,
           createdAt: savedAt,
@@ -858,8 +867,8 @@ export const HoldAETable = forwardRef<any, HoldAETableProps>(
               carriedCount: holdCarryover.carriedCount,
               nextMonth,
               rows: structuredClone(holdCarryover.rows.filter(row => deductionsRowMonth(row, currentReportMonth) === currentReportMonth)),
-              displayRows: structuredClone(filteredData.data),
-              displayHeaders: [...filteredData.headers],
+              displayRows: structuredClone(sourceDisplayData.data),
+              displayHeaders: [...sourceDisplayData.headers],
               reconciliationTotals: structuredClone(reconciliationTotals),
             },
           },

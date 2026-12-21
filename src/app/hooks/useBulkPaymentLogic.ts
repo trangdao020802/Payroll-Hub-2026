@@ -35,6 +35,7 @@ import {
 import {
   downloadTransactionBankExport,
 } from "../lib/utils/excel-export";
+import { PROVINCE_COLUMN } from "../lib/utils/province";
 
 // ==========================================
 // PURE UTILITY & LOGIC HELPER FUNCTIONS
@@ -944,6 +945,7 @@ export function useBulkPaymentLogic() {
 
   // 8. DATA TABLE ROW & CELL EDIT HANDLERS
   const handleCellChange = useCallback((row: any, colKey: string, value: any) => {
+    if (colKey === PROVINCE_COLUMN) return;
     setTransactionDraft((currentDraft) =>
       applyTransactionDraftCellEdit(
         savedBankExportRows,

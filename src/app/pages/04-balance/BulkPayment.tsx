@@ -5,6 +5,7 @@ import { registerTableExport } from "../../lib/utils/table-excel";
 import { getDeductionContribution } from "../../lib/utils/reconciliation-sync";
 import { aggregateAdjustmentTotals } from "../../lib/utils/adjustment-summary";
 import { downloadTransactionBankExport } from "../../lib/utils/excel-export";
+import { PROVINCE_COLUMN, createTransactionProvinceResolver, insertProvinceColumn } from "../../lib/utils/province";
 import {
   canonicalTransactionHeaders,
   withCanonicalTransactionDocumentId,
@@ -753,6 +754,9 @@ export function BulkPayment({
     const rows = bankExportData || [];
     const sheet1Rows = grossPay?.data || [];
     const holdRows = appData.Hold_AE?.data || [];
+    const resolveProvince = createTransactionProvinceResolver([
+      sheet1Rows, holdRows, appData.Bank_North_AE?.data || [],
+    ]);
 
     return rows.map((row: any) => {
       const canonical = {...withCanonicalTransactionDocumentId(row)};
@@ -792,9 +796,11 @@ export function BulkPayment({
         if (bu === "AHN_HP") bu = "AHP";
         canonical.BU = bu;
       }
+      // Display-only province from the beneficiary's L07; never saved to the transaction.
+      canonical[PROVINCE_COLUMN] = resolveProvince(canonical);
       return canonical;
     });
-  }, [bankExportData, grossPay, appData.Hold_AE?.data]);
+  }, [bankExportData, grossPay, appData.Hold_AE?.data, appData.Bank_North_AE?.data]);
 
   const reconciliationNeedsSync = useMemo(() => {
     const transactionRows = (bankExportData || []).length > 0
@@ -1896,6 +1902,7 @@ export function BulkPayment({
         ...cleanBaseHeaders.filter((h) => h !== actualNo),
       ];
     }
+    cleanBaseHeaders = insertProvinceColumn(cleanBaseHeaders);
 
     return cleanBaseHeaders.map((header) => {
       const h = String(header).toUpperCase();
@@ -1921,6 +1928,7 @@ export function BulkPayment({
         label: header,
         type,
         align: type === "currency" ? ("right" as const) : ("left" as const),
+        ...(header === PROVINCE_COLUMN && { readOnly: true }),
       };
     });
   }, [appData.BankExport?.headers, displayBankExportData]);

@@ -59,6 +59,7 @@ import { readMasterMktRosterSheet } from "../../lib/utils/master-mkt-roster";
 import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
 import { parseMoneyToNumber as parseExcelMoney } from "../../lib/utils/data-utils";
 import { toast } from "sonner";
+import { PROVINCE_COLUMN, provinceForL07 } from "../../lib/utils/province";
 import {
   Select,
   SelectContent,
@@ -379,12 +380,13 @@ const PIVOT_COLUMN_WIDTHS: Record<string, number> = {
   no: 52,
   business: 78,
   charge: 154,
+  province: 112,
   month: 88,
   grandTotal: 126,
 };
 const PIVOT_TYPE_WIDTH = 98;
 const minimumColumnWidth = (key: string) => key === "grandTotal" ? 112 : 45;
-const PIVOT_LABEL_MIN_WIDTHS = { no: 52, business: 64, charge: 96, month: 70 };
+const PIVOT_LABEL_MIN_WIDTHS = { no: 52, business: 64, charge: 96, province: 72, month: 70 };
 
 export function PivotSheet() {
   const { appData, updateAppData, isLoading: isAppDataLoading } = useAppData();
@@ -1088,6 +1090,7 @@ export function PivotSheet() {
     headers.push("No.");
     headers.push("Business");
     headers.push("L07");
+    headers.push(PROVINCE_COLUMN);
     headers.push("Tháng");
     visibleTypes.forEach(({ type }) => headers.push(type));
     headers.push("TỔNG CỘNG");
@@ -1135,6 +1138,7 @@ export function PivotSheet() {
           rowData.push(rowId++);
           rowData.push(bu);
           rowData.push(displayL07);
+          rowData.push(provinceForL07(l07));
           rowData.push(month);
           rowData.push(...rowVals);
           rowData.push(rowTotal);
@@ -1148,6 +1152,7 @@ export function PivotSheet() {
       buRowData.push(bu);
       buRowData.push(`${bu} Total`);
       buRowData.push("");
+      buRowData.push("");
       buRowData.push(...buTotals);
       buRowData.push(buGrandTotal);
 
@@ -1155,6 +1160,7 @@ export function PivotSheet() {
     });
 
     const totalRowData: any[] = [];
+    totalRowData.push("");
     totalRowData.push("");
     totalRowData.push("");
     totalRowData.push("");
@@ -1167,7 +1173,7 @@ export function PivotSheet() {
     const ws = XLSX.utils.aoa_to_sheet(wsData);
     ws["!cols"] = [
       { hidden: hiddenColumns.no }, { hidden: hiddenColumns.business },
-      { hidden: hiddenColumns.charge }, { hidden: hiddenColumns.month },
+      { hidden: hiddenColumns.charge }, { hidden: hiddenColumns.province }, { hidden: hiddenColumns.month },
       ...safeTypeColumns.map((type, idx) => ({ hidden: isTypeColHidden(type, idx) })),
       { hidden: hiddenColumns.grandTotal },
     ];
@@ -1196,6 +1202,7 @@ export function PivotSheet() {
       month: string;
       bu: string;
       l07: string;
+      province: string;
       values: number[];
       rowTotal: number;
       sourceLabels: string[];
@@ -1236,6 +1243,7 @@ export function PivotSheet() {
             month,
             bu,
             l07,
+            province: provinceForL07(l07),
             values,
             rowTotal,
             sourceLabels: getPivotSourceLabels(bucket),
@@ -1276,6 +1284,9 @@ export function PivotSheet() {
       } else if (sortField === "l07") {
         valA = a.l07;
         valB = b.l07;
+      } else if (sortField === "province") {
+        valA = a.province;
+        valB = b.province;
       } else if (sortField === "rowTotal") {
         valA = a.rowTotal;
         valB = b.rowTotal;
@@ -1300,6 +1311,7 @@ export function PivotSheet() {
       {key: "No.", label: "No.", hidden: !!hiddenColumns.no},
       {key: "Business", label: "Business", hidden: !!hiddenColumns.business},
       {key: "L07", label: "L07", hidden: !!hiddenColumns.charge},
+      {key: PROVINCE_COLUMN, label: PROVINCE_COLUMN, hidden: !!hiddenColumns.province},
       {key: "Month", label: "Tháng", hidden: !!hiddenColumns.month},
       ...safeTypeColumns.map((type, idx) => ({key: type, label: type, type: "currency", hidden: isTypeColHidden(type, idx)})),
       {key: "Grand Total", label: "TỔNG CỘNG", type: "currency", hidden: !!hiddenColumns.grandTotal},
@@ -1308,6 +1320,7 @@ export function PivotSheet() {
       schema: {columns: cols, hiddenColumns: cols.filter(c => c.hidden).map(c => c.key)},
       rows: sortedFlatRows.map(row => ({"No.": row.globalRowId, Business: row.bu,
         L07: row.sourceLabels.length ? row.l07 + " — " + row.sourceLabels.join(" / ") : row.l07,
+        [PROVINCE_COLUMN]: row.province,
         Month: row.month, ...Object.fromEntries(safeTypeColumns.map((type, idx) => [type, row.values[idx]])), "Grand Total": row.rowTotal})),
     }));
   });
@@ -1349,6 +1362,7 @@ export function PivotSheet() {
         160,
         600,
       ),
+      province: measureCol(PROVINCE_COLUMN, rowsToMeasure.map(r => r.province), 80, 260),
       month: measureCol("Tháng", rowsToMeasure.map(r => r.month), 80, 180),
       grandTotal: measureCol("TỔNG CỘNG", rowsToMeasure.map(r => r.rowTotal), 130, 350),
     };
@@ -1444,7 +1458,7 @@ export function PivotSheet() {
   sortedFlatRows.forEach((row) => {
     lastRowIdByBu.set(row.bu, row.globalRowId);
   });
-  const pivotLabelColumnSpan = ["no", "business", "charge", "month"].filter(
+  const pivotLabelColumnSpan = ["no", "business", "charge", "province", "month"].filter(
     (key) => !hiddenColumns[key],
   ).length;
 
@@ -1536,6 +1550,14 @@ export function PivotSheet() {
                   )}
                 </div>
               )}
+            </td>
+          )}
+          {!hiddenColumns.province && (
+            <td
+              className="align-middle whitespace-normal break-words border-r border-b border-[var(--grid-line-color,rgba(0,0,0,0.035))] px-2.5 py-2 text-left text-xs font-medium text-card-foreground"
+              title={item.province ? `Tỉnh theo L07 ${item.l07}` : `Chưa có Tỉnh cho L07 ${item.l07}`}
+            >
+              <span>{item.province}</span>
             </td>
           )}
           {!hiddenColumns.month && (
@@ -1913,6 +1935,15 @@ export function PivotSheet() {
                       <label className="flex items-center gap-2 hover:bg-slate-50 p-1 rounded cursor-pointer">
                         <input
                           type="checkbox"
+                          checked={!hiddenColumns.province}
+                          onChange={(e) => setHiddenColumns(prev => ({ ...prev, province: !e.target.checked }))}
+                          className="rounded border-slate-300 text-amber-600 focus:ring-amber-500 w-3.5 h-3.5"
+                        />
+                        <span className="text-xs font-medium text-slate-700">{PROVINCE_COLUMN}</span>
+                      </label>
+                      <label className="flex items-center gap-2 hover:bg-slate-50 p-1 rounded cursor-pointer">
+                        <input
+                          type="checkbox"
                           checked={!hiddenColumns.month}
                           onChange={(e) => setHiddenColumns(prev => ({ ...prev, month: !e.target.checked }))}
                           className="rounded border-slate-300 text-amber-600 focus:ring-amber-500 w-3.5 h-3.5"
@@ -2139,6 +2170,23 @@ export function PivotSheet() {
                     </div>
                     <div
                       onMouseDown={(e) => handleResizeStart(e, "charge")}
+                      className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-amber-400 opacity-0 hover:opacity-100 transition-opacity"
+                    />
+                  </th>
+                )}
+
+                {!hiddenColumns.province && (
+                  <th
+                    onClick={() => toggleSort("province")}
+                    className="relative cursor-pointer border-r border-[var(--grid-line-color,rgba(0,0,0,0.035))] bg-[var(--table-column-header-bg,#F4ECD8)] px-2.5 py-2.5 text-left text-[10px] font-bold uppercase tracking-wider text-[var(--table-column-header-text-color,var(--table-column-header-text,#1e293b))] transition-colors hover:bg-white/10"
+                    title="Tỉnh theo L07. Nhấp để sắp xếp (Tăng dần → Giảm dần → Hủy sắp xếp)"
+                  >
+                    <div className="inline-flex items-center gap-1">
+                      <span>{PROVINCE_COLUMN}</span>
+                      {renderSortIndicator("province")}
+                    </div>
+                    <div
+                      onMouseDown={(e) => handleResizeStart(e, "province")}
                       className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-amber-400 opacity-0 hover:opacity-100 transition-opacity"
                     />
                   </th>

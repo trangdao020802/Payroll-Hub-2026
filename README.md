@@ -52,6 +52,14 @@ Trong sheet Roster của nguồn có L07 **MKT LOCAL NORTH**, cột **Class**, *
 
 Khi **Center/L07 = MKT LOCAL NORTH**, đây là nhóm nguồn; **Class**, **Charge to Center** và **Charge to Center MKT** là tên tương đương của trung tâm nhận chi phí. Nếu có cột Charge to Center riêng thì vẫn ưu tiên giá trị đó. Mẫu cũ dùng Center chứa trung tâm nhận chi phí cụ thể vẫn được đọc như trước. Giá trị phân bổ đã chỉnh tay, kể cả chủ động để trống, được giữ khi tính lại. Class của Roster trung tâm thông thường không được đổi thành cột phân bổ MKT.
 
+## Master · Cột Tỉnh
+
+Mọi bảng Master (Gross Pay, Deductions, Bulk Payment, Pivot Master) có cột **Tỉnh** đặt ngay sau L07. Tỉnh được tra từ L07 theo danh sách trung tâm của Bulk Payment trong `src/app/lib/utils/province.ts` (ví dụ `HN0007.VQN` → HÀ NỘI, `VIN001.CTG` → NGHỆ AN, `Hai Phong` → HẢI PHÒNG; CAMBRIDGE, CONTEST và AA giữ nguyên tên). Mã viết tắt đã có trong danh mục trung tâm, như `HP1.LHP`, cũng được nhận.
+
+Dòng Bulk Payment không có L07 nên lấy Tỉnh của cùng người theo Document ID, sau đó theo STK, lần lượt trong Gross Pay, Deductions và Bank sheet. Người có lương ở nhiều tỉnh hiển thị dạng `THANH HÓA / HẢI PHÒNG`. L07 không có trong danh sách chỉ được suy ra khi BU chỉ thuộc một tỉnh (AHP, ATH, ATN, APT); còn lại để trống.
+
+Cột chỉ để xem, lọc, sắp xếp và xuất Excel: không sửa được, không ghi vào dữ liệu gốc và không đồng bộ lên Supabase. Thêm trung tâm mới bằng cách bổ sung một dòng vào `PROVINCE_BY_L07`.
+
 ## Lưu ý Quan trọng khi Deploy lên Vercel và Đồng bộ Supabase
 
 Khi deploy ứng dụng lên Vercel, nếu bạn gặp lỗi không thể lưu dữ liệu hay đồng bộ (sync) lên Supabase, nguyên nhân phổ biến nhất là **thiếu hoặc chưa cấu hình đúng các Biến Môi trường (Environment Variables)** trên bảng điều khiển (Dashboard) của Vercel.

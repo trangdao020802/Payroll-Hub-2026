@@ -1,4 +1,5 @@
 import { masterTableExportColumns } from "./master-table-columns";
+import { PROVINCE_COLUMN, createTransactionProvinceResolver, insertProvinceColumn, provinceForL07, withProvince } from "./province";
 import type { AppData } from "../../types";
 import {
   accountOf,
@@ -443,6 +444,7 @@ const buildPivotRows = (
                   sourceLabels.length > 0
                     ? `${l07} — ${sourceLabels.join(" / ")}`
                     : l07,
+                [PROVINCE_COLUMN]: provinceForL07(l07),
                 Month: month,
               };
               const total = getPivotRowTotal(bucket);
@@ -463,6 +465,7 @@ const buildPivotRows = (
         "No.": "",
         Business: business,
         L07: `${business} Total`,
+        [PROVINCE_COLUMN]: "",
         Month: "",
         ...businessTotals,
         "Grand Total": businessTotal,
@@ -473,6 +476,7 @@ const buildPivotRows = (
     "No.": "",
     Business: "",
     L07: "GRAND TOTAL",
+    [PROVINCE_COLUMN]: "",
     Month: "",
     ...grandTotals,
     "Grand Total": grandTotal,
@@ -508,7 +512,11 @@ export function createMasterExportDefinition(
   const transactionRows = rawTransactions.map(
     withCanonicalTransactionDocumentId,
   );
-  const transactionExportRows = prepareTransactionBankExportRows(transactionRows);
+  const transactionProvince = createTransactionProvinceResolver([
+    grossRows, allValidDeductions, appData.Bank_North_AE?.data || [],
+  ]);
+  const transactionExportRows = prepareTransactionBankExportRows(transactionRows)
+    .map((row, index) => ({ ...row, [PROVINCE_COLUMN]: transactionProvince(transactionRows[index]) }));
   const reconciliation = buildReconciliationRows(
     grossRows,
     deductionRows,
@@ -547,7 +555,7 @@ export function createMasterExportDefinition(
             table: {
               storageKey: "master-ae-Sheet1_AE",
               columns: masterTableExportColumns(appData.Sheet1_AE, "Sheet1_AE"),
-              rows: grossRows,
+              rows: grossRows.map(row => withProvince(row)),
               cards: [
                 { label: "Reporting Month", value: reportingMonth },
                 { label: "Employees", value: grossRows.length },
@@ -566,7 +574,7 @@ export function createMasterExportDefinition(
             table: {
               storageKey: "master_ae_Hold_AE",
               columns: masterTableExportColumns(appData.Hold_AE, "Hold_AE"),
-              rows: deductionRows,
+              rows: deductionRows.map(row => withProvince(row)),
               cards: [
                 { label: "Reporting Month", value: reportingMonth },
                 { label: "Rows", value: deductionRows.length },
@@ -584,11 +592,11 @@ export function createMasterExportDefinition(
             sheetName: "Transaction",
             table: {
               storageKey: "bulk_payment",
-              columns: canonicalTransactionHeaders(
+              columns: insertProvinceColumn(canonicalTransactionHeaders(
                 appData.BankExport?.headers?.length
                   ? appData.BankExport.headers
                   : [...BANK_TRANSACTION_EXPORT_HEADERS],
-              )
+              ))
                 .filter(
                   (key) =>
                     !key.startsWith("_") &&

@@ -1,0 +1,166 @@
+import { mapL07 } from "./center-utils";
+
+/** Derived, read-only column shown beside L07 in every Master table. */
+export const PROVINCE_COLUMN = "Tỉnh";
+
+/** Province of each L07 used by Bulk Payment (business list, 2026). */
+export const PROVINCE_BY_L07: Readonly<Record<string, string>> = Object.freeze({
+  AA: "AA",
+  "BN0001.LTT": "BẮC NINH",
+  "BN0002.TSN": "BẮC NINH",
+  CAMBRIDGE: "CAMBRIDGE",
+  CONTEST: "CONTEST",
+  "HN0001.PHY": "HÀ NỘI",
+  "HN0002.THA": "HÀ NỘI",
+  "HN0003.HQV": "HÀ NỘI",
+  "HN0004.LGI": "HÀ NỘI",
+  "HN0005.NVL": "HÀ NỘI",
+  "HN0007.VQN": "HÀ NỘI",
+  "HN0010.MDH": "HÀ NỘI",
+  "HN0012.NHT": "HÀ NỘI",
+  "HN0014.TMI": "HÀ NỘI",
+  "HN0015.VPU": "HÀ NỘI",
+  "HN0016.PDP": "HÀ NỘI",
+  "HN0017.HNI": "HÀ NỘI",
+  "HN0018.VTP": "HÀ NỘI",
+  "HN0019.NTN": "HÀ NỘI",
+  "HN0021.NGD": "HÀ NỘI",
+  "HN0022.NVO": "HÀ NỘI",
+  "HN0023.LDM": "HÀ NỘI",
+  "HN0024.TCY": "HÀ NỘI",
+  "HN0025.LTT": "HÀ NỘI",
+  "HN0026.VHG": "HÀ NỘI",
+  "HN0027.OPK": "HÀ NỘI",
+  "HN0028.PVD": "HÀ NỘI",
+  "HN0029.VPH": "HÀ NỘI",
+  "HN0030.AKH": "HÀ NỘI",
+  "HN0031.AHG": "HÀ NỘI",
+  "HN0032.LLQ": "HÀ NỘI",
+  "HN0033.DAH": "HÀ NỘI",
+  "HN0034.HTN": "HÀ NỘI",
+  "HN0200.ASP": "HÀ NỘI",
+  "HY0001.ECP": "HƯNG YÊN",
+  "QN0001.HLG": "QUẢNG NINH",
+  "VIN001.CTG": "NGHỆ AN",
+  "VP0001.PCT": "VĨNH PHÚC",
+  "HP0001.LHP": "HẢI PHÒNG",
+  "HP0002.HBT": "HẢI PHÒNG",
+  "HP0003.VIN": "HẢI PHÒNG",
+  "Hai Phong": "HẢI PHÒNG",
+  "PT0001.HVG": "PHÚ THỌ",
+  "TH0001.TPU": "THANH HÓA",
+  "TN0001.LNQ": "THÁI NGUYÊN",
+});
+
+// Only BUs that cover exactly one province. AHN spans several provinces.
+const PROVINCE_BY_BU: Readonly<Record<string, string>> = Object.freeze({
+  AHP: "HẢI PHÒNG",
+  AHN_HP: "HẢI PHÒNG",
+  ATH: "THANH HÓA",
+  ATN: "THÁI NGUYÊN",
+  APT: "PHÚ THỌ",
+});
+
+const centerKey = (value: unknown) => String(value ?? "")
+  .normalize("NFD")
+  .replace(/[\u0300-\u036f]/g, "")
+  .replace(/[Đđ]/g, "D")
+  .toUpperCase()
+  .replace(/[^A-Z0-9]/g, "");
+
+const provinceByKey = new Map(Object.entries(PROVINCE_BY_L07).map(([l07, province]) => [centerKey(l07), province]));
+
+function provinceForSingleL07(value: string): string {
+  const key = centerKey(value);
+  if (!key) return "";
+  // Exact codes first: the alias resolver folds CAMBRIDGE and CONTEST into one center.
+  const exact = provinceByKey.get(key);
+  if (exact) return exact;
+  return provinceByKey.get(centerKey(mapL07(value))) || "";
+}
+
+const joinUnique = (values: Iterable<string>) => [...new Set([...values].filter(Boolean))].join(" / ");
+
+/** Province of an L07 value (or a list such as "HN0001.PHY, BN0001.LTT"). Blank when unknown. */
+export function provinceForL07(value: unknown): string {
+  const text = String(value ?? "").trim();
+  if (!text) return "";
+  const whole = provinceForSingleL07(text);
+  if (whole) return whole;
+  return joinUnique(text.split(/[,;+/\n]+/).map(part => provinceForSingleL07(part.trim())));
+}
+
+export function provinceForBusiness(value: unknown): string {
+  return PROVINCE_BY_BU[String(value ?? "").trim().toUpperCase()] || "";
+}
+
+type Row = Record<string, unknown>;
+
+const rowL07 = (row: Row) => row.L07 ?? row.l07 ?? row["Mã L07"];
+const rowBusiness = (row: Row) => row.Business ?? row.BU ?? row.business;
+
+/** Province of a Master row: from its L07, else from a single-province BU. */
+export function provinceForRow(row: Row | null | undefined): string {
+  if (!row) return "";
+  return provinceForL07(rowL07(row)) || provinceForBusiness(rowBusiness(row));
+}
+
+/** Display copy with the derived province; the stored row is never modified. */
+export function withProvince<T extends Row>(row: T, province = provinceForRow(row)): T {
+  return { ...row, [PROVINCE_COLUMN]: province };
+}
+
+/**
+ * Place the province column directly after L07, or after the row number when
+ * a table has no L07 (Bulk Payment keeps a hidden BU column at its end).
+ */
+export function insertProvinceColumn(headers: string[]): string[] {
+  const isProvince = (header: string) => header.trim().toUpperCase() === PROVINCE_COLUMN.toUpperCase();
+  const rest = headers.filter(header => !isProvince(header));
+  const anchors = [/^L07$/i, /^(NO\.?|STT|PAYMENT SERIAL NUMBER)$/i];
+  for (const anchor of anchors) {
+    const index = rest.findIndex(header => anchor.test(header.trim()));
+    if (index !== -1) return [...rest.slice(0, index + 1), PROVINCE_COLUMN, ...rest.slice(index + 1)];
+  }
+  return [PROVINCE_COLUMN, ...rest];
+}
+
+const cleanId = (value: unknown) => String(value ?? "").trim().toUpperCase();
+const cleanAccount = (value: unknown) => String(value ?? "").replace(/\s/g, "");
+
+/**
+ * Bulk Payment rows carry no L07. Resolve each beneficiary's province from the
+ * same-person rows in Gross Pay, then Deductions, then the Bank sheet, matching
+ * Document ID first and bank account second, as the Bulk Payment BU lookup does.
+ */
+export function createTransactionProvinceResolver(sources: Row[][]): (row: Row) => string {
+  const indexes = sources.map((rows) => {
+    const byId = new Map<string, Set<string>>();
+    const byAccount = new Map<string, Set<string>>();
+    const add = (map: Map<string, Set<string>>, key: string, province: string) => {
+      if (!key || !province) return;
+      const set = map.get(key) ?? new Set<string>();
+      set.add(province);
+      map.set(key, set);
+    };
+    for (const row of rows || []) {
+      if (!row || row._isTotalRow || row._isSubtotal) continue;
+      const province = provinceForRow(row);
+      add(byId, cleanId(row["ID Number"] ?? row["Document ID"] ?? row.CCCD), province);
+      add(byAccount, cleanAccount(row["Bank Account Number"] ?? row["Beneficiary Account No."] ?? row["STK AE"]), province);
+    }
+    return { byId, byAccount };
+  });
+
+  return (row: Row) => {
+    const own = provinceForL07(rowL07(row));
+    if (own) return own;
+    const id = cleanId(row["Document ID"] ?? row["ID Number"]);
+    const account = cleanAccount(row["Beneficiary Account No."] ?? row["Bank Account Number"]);
+    for (const { byId, byAccount } of indexes) {
+      const found = (id ? byId.get(id) : undefined) ?? (account ? byAccount.get(account) : undefined);
+      if (found?.size) return joinUnique(found);
+    }
+    return provinceForBusiness(rowBusiness(row));
+  };
+}

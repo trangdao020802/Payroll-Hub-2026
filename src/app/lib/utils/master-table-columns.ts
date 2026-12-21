@@ -1,5 +1,6 @@
 import { isChargeAmountColumn, isNonSummableTextColumn } from "./data-utils";
 import type { ExportColumn } from "./table-excel";
+import { insertProvinceColumn } from "./province";
 
 const excludedGross = new Set(["SALARY SCALE", "FROM", "TO", "BANK NAME", "CITAD CODE", "TAX CODE", "CONTRACT NO", "TÊN FILE", "CENTER", "THÁNG", "MONTH"]);
 const excludedHold = new Set(["TÊN FILE", "MÃ AE", "TAX CODE", "CONTRACT NO", "TÌNH TRẠNG THANH TOÁN", "TRẠNG THÁI", "DIỄN GIẢI"]);
@@ -18,9 +19,9 @@ export function masterTableExportColumns(table: { headers?: string[]; data?: Rec
   const bu = headers.find(h => /^(BU|BUSINESS)$/i.test(h));
   const l07 = headers.find(h => /^L07$/i.test(h));
   const note = headers.find(h => /^(NOTE|DIỄN GIẢI)$/i.test(h));
-  const ordered = [no, ...(bu ? [bu] : []), ...(l07 ? [l07] : []),
+  const ordered = insertProvinceColumn([no, ...(bu ? [bu] : []), ...(l07 ? [l07] : []),
     ...headers.filter(h => h !== no && h !== bu && h !== l07 && h !== note),
-    ...(kind === "Hold_AE" ? [note || "Note"] : [])];
+    ...(kind === "Hold_AE" ? [note || "Note"] : [])]);
   return ordered.map(key => ({ key, label: /^(STT|NO\.?)$/i.test(key) ? "No." : key,
     type: !isNonSummableTextColumn(key) && (isChargeAmountColumn(key) || /TOTAL|PAYMENT|TIỀN|LỆCH/i.test(key)) ? "currency" : "text" }));
 }
