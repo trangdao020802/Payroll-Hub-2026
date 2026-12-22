@@ -36,6 +36,7 @@ import {
   downloadTransactionBankExport,
 } from "../lib/utils/excel-export";
 import { PROVINCE_COLUMN } from "../lib/utils/province";
+import { inferArisingYear } from "../lib/utils/payroll-period";
 
 // ==========================================
 // PURE UTILITY & LOGIC HELPER FUNCTIONS
@@ -144,14 +145,8 @@ export const isPastMonthHold = (row: any, currentMonthNum: number, currentYearNu
     const pendingMatch = ttttLower.match(/pending\s*(?:tháng|thg|t)?\s*(\d+)(\s*([./-])\s*(\d+))?/i);
     if (pendingMatch) {
       const m = parseInt(pendingMatch[1], 10);
-      let y = currentYearNum;
-      
-      const yrMatch = ttttLower.match(/\b(202\d)\b/);
-      if (yrMatch) {
-        y = parseInt(yrMatch[1], 10);
-      } else if (m === 11 || m === 12) {
-        y = currentYearNum === 2025 ? 2025 : (currentYearNum === 2026 ? 2025 : currentYearNum);
-      }
+      const yrMatch = ttttLower.match(/\b(20\d{2})\b/);
+      const y = yrMatch ? parseInt(yrMatch[1], 10) : inferArisingYear(m, currentMonthNum, currentYearNum);
       
       if (y < currentYearNum || (y === currentYearNum && m < currentMonthNum)) {
         return true;
@@ -234,13 +229,7 @@ export function useBulkPaymentLogic() {
       if (tMatch) {
         const m = parseInt(tMatch[1], 10);
         if (m >= 1 && m <= 12) {
-          let y = currentYearNumComp;
-          if (m === 11 || m === 12) {
-            y = currentYearNumComp === 11 || currentYearNumComp === 12 ? currentYearNumComp : 2025;
-          } else if (m > currentMonthNumComp && (currentYearNumComp === 2025 || currentYearNumComp === 2026)) {
-            y = currentYearNumComp - 1;
-          }
-          return `Tháng ${m}/${y}`;
+          return `Tháng ${m}/${inferArisingYear(m, currentMonthNumComp, currentYearNumComp)}`;
         }
       }
       const dotMatch = up.match(/^(\d{1,2})\.(\d{4})$/);

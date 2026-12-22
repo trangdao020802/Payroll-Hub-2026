@@ -200,3 +200,22 @@ test("audit worker returns one class row and counts only unique MR03 teaching da
     false,
   );
 });
+
+test("day-number columns follow the selected period, for a full month and for a 21-20 cycle", () => {
+  const teaching = (fromDate: string, toDate: string) => {
+    const result = runAuditComputation({
+      fileAData: [
+        ["Teacher", "Center", "Class", "Type", "Total", "5", "10", "25"],
+        ["John Smith", "HN0017.HNI", "HNI-PRI1-0001", "Normal Class", 6, 2, 2, 2],
+      ],
+      rosterData: [5, 10, 25].flatMap((day) => ["11", "12"].map((month) => ({
+        ID: "TA001", "Full name": "Intern One", Type: "In-class", l07: "HN0017.HNI", Class: "HNI-PRI1-0001",
+        Date: `${String(day).padStart(2, "0")}/${month}/2026`, Duration: 2,
+      }))),
+      fromDate, toDate, checkTAsDataRaw: [], fileNameA: "", centerMappingParam: {}, allowedTaRules: DEFAULT_ALLOWED_TA_RULES,
+    });
+    return (result.results[0]?.teacherDetails || []).map((detail: { dateStr: string }) => detail.dateStr);
+  };
+  assert.deepEqual(teaching("2026-12-01", "2026-12-31"), ["05/12/2026", "10/12/2026", "25/12/2026"]);
+  assert.deepEqual(teaching("2026-11-21", "2026-12-20"), ["25/11/2026", "05/12/2026", "10/12/2026"]);
+});

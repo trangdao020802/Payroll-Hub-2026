@@ -4,6 +4,7 @@ import {
   normalizeId,
   getVal,
   parseTimeStrToHours,
+  parseDurationHours,
   generateUUID,
 } from "../lib/utils/data-utils";
 import {
@@ -220,16 +221,14 @@ export function calculateTimesheet(params: any, sourceCache?: TimesheetSourceCac
     const sH = parseTimeStrToHours(startVal);
     const eH = parseTimeStrToHours(endVal);
     let durationHours = 0;
-    if (startVal !== undefined && startVal !== "" && endVal !== undefined && endVal !== "") {
+    // Both ends must hold a time: "-" reads as 0 and would count from midnight.
+    if (/\d/.test(String(startVal ?? "")) && /\d/.test(String(endVal ?? ""))) {
       durationHours = eH >= sH ? eH - sH : eH + 24 - sH;
-    } else {
-      const fallbackStr = String(getVal(t, ["duration", "quy ra số giờ làm", "total", "actual hours", "working hours", "giờ làm", "số giờ", "hours", "tk_duration", "total hours", "tổng giờ", "time"]) || "0").trim();
-      if (fallbackStr.includes(":")) {
-        const p = fallbackStr.split(":");
-        durationHours = (parseInt(p[0]) || 0) + (parseInt(p[1]) || 0) / 60;
-      } else {
-        durationHours = parseFloat(fallbackStr.replace(",", "."));
-      }
+    }
+    // No readable shift: use the hours column. Text that is not a number
+    // counts as 0 so one bad cell cannot wipe the employee's total.
+    if (durationHours === 0) {
+      durationHours = parseDurationHours(getVal(t, ["duration", "quy ra số giờ làm", "total", "actual hours", "working hours", "giờ làm", "số giờ", "hours", "tk_duration", "total hours", "tổng giờ", "time"]));
     }
     const durationOverride = Number(t._durationOverride);
     if (
@@ -283,11 +282,14 @@ export function calculateTimesheet(params: any, sourceCache?: TimesheetSourceCac
     const rates = getSalaryRate(empId, effName);
     let money = 0;
     let activeRate = rates.ad;
+    // Type Rates stores an unlisted type under its own name.
+    const customRate = customTypes[taskField] ??
+      (taskField === "adminHours" ? customTypes[String(effectiveType || "").toLowerCase().trim()] : undefined);
     if (rawLoai === "KL") {
       money = 0;
       activeRate = 0;
-    } else if (customTypes[taskField] !== undefined) {
-      activeRate = Number(customTypes[taskField]) || 0;
+    } else if (customRate !== undefined) {
+      activeRate = Number(customRate) || 0;
       money = actHours * activeRate;
     } else if (taskField === "summer" || taskField === "discoveryCamp") {
       money = actHours * rates.su; activeRate = rates.su;
@@ -402,19 +404,7 @@ export function calculateTimesheet(params: any, sourceCache?: TimesheetSourceCac
     if (!timeStr) return 0;
     const cached = minutesByTime.get(timeStr);
     if (cached !== undefined) return cached;
-    const upper = timeStr.trim().toUpperCase();
-    const isPM = upper.includes("PM");
-    const isAM = upper.includes("AM");
-    const clean = upper.replace(/(AM|PM)/g, "").trim();
-    const parts = clean.split(':');
-    let hours = parseInt(parts[0], 10) || 0;
-    const minutes = parseInt(parts[1], 10) || 0;
-    
-    // Nếu có AM/PM thì chuyển đổi sang 24h
-    if (isPM && hours < 12) hours += 12;
-    else if (isAM && hours === 12) hours = 0;
-    
-    const total = hours * 60 + minutes;
+    const total = Math.round(parseTimeStrToHours(timeStr) * 60);
     minutesByTime.set(timeStr, total);
     return total;
   }
@@ -688,7 +678,7 @@ export function calculateTimesheet(params: any, sourceCache?: TimesheetSourceCac
 
       empGroup[empKey] = {
         id: generateUUID(), business: centerBusiness, center: effectiveL07, employeeId: empId, fullName: effName, bankAccountNumber: bankAccount, salaryScale: rates.sCode, from: fromDateStr, to: toDateStr, className: detailRow.classCode,
-        noteDays: new Set(), inClass: 0, inClassAtls: 0, demo: 0, tutoring: 0, waitingClass: 0, clubActivity: 0, parentMeeting: 0, pickUpDropOff: 0, pickUpDropOffAtls: 0, sms: 0, smsAtls: 0, progressReport: 0, progressReportAtls: 0, prepareLessonTutoring: 0, prepareLessonClubs: 0, meetingTraining: 0, pt: 0, discoveryCamp: 0, outing: 0, summer: 0, summerInstructors: 0, conductTest: 0, renewalProjects: 0, supportLxo: 0, supportEc: 0, supportMkt: 0, lpar01: 0, lret01: 0, ldem01: 0, ldec01: 0, moth01: 0, other: 0, totalHours: 0, academicHours: 0, adminHours: 0, klHours: 0, baseSalary: 0, totalSalary: 0, deductionHours: 0, _rates: rates, siRate: rates.si,
+        noteDays: new Set(), inClass: 0, inClassAtls: 0, demo: 0, tutoring: 0, waitingClass: 0, clubActivity: 0, parentMeeting: 0, pickUpDropOff: 0, pickUpDropOffAtls: 0, sms: 0, smsAtls: 0, progressReport: 0, progressReportAtls: 0, prepareLessonTutoring: 0, prepareLessonClubs: 0, meetingTraining: 0, pt: 0, discoveryCamp: 0, outing: 0, summer: 0, summerInstructors: 0, conductTest: 0, renewalProjects: 0, supportLxo: 0, supportEc: 0, supportMkt: 0, lpar01: 0, lret01: 0, ldem01: 0, ldec01: 0, moth01: 0, other: 0, totalHours: 0, academicHours: 0, adminHours: 0, klHours: 0, baseSalary: 0, totalSalary: 0, deductionHours: 0, _rates: rates, _pay: {}, siRate: rates.si,
       };
     }
     const eRow = empGroup[empKey];
@@ -697,9 +687,10 @@ export function calculateTimesheet(params: any, sourceCache?: TimesheetSourceCac
     } else {
       if (academicFieldSet.has(taskField)) eRow.academicHours += actHours; else eRow.adminHours += actHours;
       eRow.totalHours += actHours;
-      if (eRow[taskField] === undefined) eRow[taskField] = 0;
-      eRow[taskField] += actHours;
-      eRow.baseSalary += money; eRow.totalSalary += money;
+      // An unlisted type has no column of its own: its hours are already in
+      // Admin Hours, and adding them again would pay them twice.
+      if (taskField !== "adminHours") eRow[taskField] = (eRow[taskField] || 0) + actHours;
+      eRow._pay[taskField] = (eRow._pay[taskField] || 0) + money;
     }
     if (detailRow.notes) eRow.noteDays.add(`${dateStr}: ${detailRow.notes}`);
 
@@ -713,75 +704,59 @@ export function calculateTimesheet(params: any, sourceCache?: TimesheetSourceCac
     if (detailRow.loai === "KL") {
       cRow.klHours += actHours;
     } else {
-      if (taskField) { if (cRow[taskField] === undefined) cRow[taskField] = 0; cRow[taskField] += actHours; }
+      if (taskField !== "adminHours") cRow[taskField] = (cRow[taskField] || 0) + actHours;
       if (academicFieldSet.has(taskField)) cRow.academicHours += actHours; else cRow.adminHours += actHours;
       cRow.totalHours += actHours;
     }
   });
 
-  const finalize = (groupObj: Record<string, any>) => Object.values(groupObj).map((row: any, index) => {
+  // Totals add up the pay of the detail rows, so they always use the same
+  // rates (including the ones edited in Type Rates) as the rows themselves.
+  const finalize = (groupObj: Record<string, any>) => Object.values(groupObj).map(({ _pay, ...row }: any, index) => {
     // 2. Tổng Hợp Công Thức Tính Lương (Khoản 2 deduction)
     const deductionHours = ((row.inClassAtls || 0) + (row.clubActivity || 0) + (row.parentMeeting || 0)) / 2;
 
     const isMktLocal = row.center === "MKT LOCAL NORTH" || row.center === "MKT LOCAL SOUTH" || (row.center && typeof row.center === "string" && row.center.startsWith("MKT LOCAL NORTH_")) || row.l07 === "MKT LOCAL NORTH" || row.l07 === "MKT LOCAL SOUTH" || (row.l07 && typeof row.l07 === "string" && row.l07.startsWith("MKT LOCAL NORTH_"));
-    
-    // Resolve rates safely from row._rates or defaults
-    const rAc = row._rates?.ac !== undefined ? row._rates.ac : 33000;
-    const rAd = 20000; // Fixed Admin Price
-    const rSu = 29474; // Fixed Summer Price
-    const rOu = 26316; // Fixed Outing Price
-    const rSi = 150000; // Fixed Summer Instructors Price
+
+    const pay = (...fields: string[]) => fields.reduce((sum, field) => sum + (_pay[field] || 0), 0);
+    const charge = (...fields: string[]) => Math.round(pay(...fields));
+    const allPay = pay(...Object.keys(_pay));
+    const adminRate = row._rates.ad;
 
     let baseSalary = 0, totalSalary = 0, cMktLocal = 0, chargeLxo = 0, cEc = 0, cPtDemo = 0, cRenewal = 0, cDiscovery = 0, cSummerOuting = 0, cSummerInstructors = 0, chargeOther = 0;
     let chargeLdem01 = 0, chargeLdec01 = 0, chargeLpar01 = 0, chargeLret01 = 0, chargeMoth01 = 0, chargeExtraSummerInstructors = 0;
 
-    if (isMktLocal) { 
-      const rawTotalSalary = (row.totalHours || 0) * 20000; 
-      totalSalary = Math.round(rawTotalSalary); 
-      baseSalary = totalSalary; 
-      cMktLocal = totalSalary; 
-      chargeLxo = 0;
+    if (isMktLocal) {
+      totalSalary = Math.round(allPay);
+      baseSalary = totalSalary;
+      cMktLocal = totalSalary;
     } else {
-      // 8 components for Total Salary
-      const p1 = (row.academicHours || 0) * rAc;
-      
-      // Admin Hours excluding those with special rates
-      const specialAdminHours = (row.summer || 0) + (row.outing || 0) + (row.discoveryCamp || 0) + (row.supportEc || 0) + (row.summerInstructors || 0) + (row.other || 0) + (row.moth01 || 0);
-      const generalAdminHours = Math.max(0, (row.adminHours || 0) - specialAdminHours);
-      const p2 = (generalAdminHours - deductionHours) * 20000;
-      
-      const p3 = (row.summer || 0) * 29474;
-      const p4 = (row.outing || 0) * 26316;
-      const p5 = (row.discoveryCamp || 0) * 29474;
-      const p6 = (row.supportEc || 0) * 20000;
-      const p7 = (row.summerInstructors || 0) * 150000;
-      const p8 = ((row.other || 0) + (row.moth01 || 0)) * 20000;
+      // Half of the ATLS, club and parent meeting hours is taken off at the admin rate.
+      totalSalary = Math.round(allPay - deductionHours * adminRate);
 
-      totalSalary = Math.round(p1 + p2 + p3 + p4 + p5 + p6 + p7 + p8);
-      
-      // Base Salary definition: components 1, 2, 6, 8 (Fixed monthly parts)
-      baseSalary = Math.round(p1 + p2 + p6 + p8);
+      // Base Salary leaves out the seasonal programs.
+      baseSalary = Math.round(allPay - deductionHours * adminRate - pay("summer", "outing", "discoveryCamp", "summerInstructors"));
 
       // Charges for Summary Sheet (Part 3)
-      cEc = Math.round((row.supportEc || 0) * 20000);
-      cPtDemo = Math.round((row.demo || 0) * rAc) + Math.round((row.pt || 0) * 20000);
-      chargeOther = Math.round((row.other || 0) * 20000);
-      
-      // Charge Renewal: ROUND(([Prepare lesson - Clubs] + [Renewal Projects]) * 20,000, 0) + ([Club activity] * [Academic Price]) - ([Club activity] / 2 * 20,000)
-      cRenewal = Math.round(((row.prepareLessonClubs || 0) + (row.renewalProjects || 0)) * 20000) + ((row.clubActivity || 0) * rAc) - (((row.clubActivity || 0) / 2) * 20000);
-      
-      cDiscovery = Math.round((row.discoveryCamp || 0) * 29474);
-      cSummerOuting = Math.round(((row.outing || 0) * 26316) + ((row.summer || 0) * 29474));
-      cSummerInstructors = Math.round((row.summerInstructors || 0) * 150000);
+      cEc = charge("supportEc");
+      cPtDemo = charge("demo") + charge("pt");
+      chargeOther = charge("other");
 
-      chargeLdem01 = Math.round((row.ldem01 || 0) * 20000);
-      chargeLdec01 = Math.round((row.ldec01 || 0) * 20000);
-      chargeLpar01 = Math.round((row.lpar01 || 0) * 20000);
-      chargeLret01 = Math.round((row.lret01 || 0) * 20000);
-      chargeMoth01 = Math.round((row.moth01 || 0) * 20000);
-      chargeExtraSummerInstructors = Math.round((row.extraSummerInstructors || 0) * 150000);
+      // Charge Renewal: Prepare lesson - Clubs + Renewal Projects + Club activity, less half of the club hours at the admin rate
+      cRenewal = Math.round(charge("prepareLessonClubs", "renewalProjects") + pay("clubActivity") - ((row.clubActivity || 0) / 2) * adminRate);
 
-      cMktLocal = chargeLdem01 + chargeLdec01 + chargeLpar01 + chargeLret01 + chargeMoth01 + Math.round((row.supportMkt || 0) * 20000);
+      cDiscovery = charge("discoveryCamp");
+      cSummerOuting = charge("outing", "summer");
+      cSummerInstructors = charge("summerInstructors");
+
+      chargeLdem01 = charge("ldem01");
+      chargeLdec01 = charge("ldec01");
+      chargeLpar01 = charge("lpar01");
+      chargeLret01 = charge("lret01");
+      chargeMoth01 = charge("moth01");
+      chargeExtraSummerInstructors = charge("extraSummerInstructors");
+
+      cMktLocal = chargeLdem01 + chargeLdec01 + chargeLpar01 + chargeLret01 + chargeMoth01 + charge("supportMkt");
 
       // Charge LXO (Trừ lùi)
       chargeLxo = totalSalary - cEc - cPtDemo - chargeOther - cRenewal - cDiscovery - cSummerOuting - cSummerInstructors - chargeExtraSummerInstructors - cMktLocal;

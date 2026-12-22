@@ -26,7 +26,7 @@ import {
   TableInitialMark,
   TableTitleRemainder,
 } from "../../../components/TableInitialMark";
-import { parseMoneyToNumber, removeVietnameseTones } from "../../../lib/utils/data-utils";
+import { parseMoneyToNumber } from "../../../lib/utils/data-utils";
 import { clearBalancePageData } from "../../../lib/utils/data-clear-scopes";
 import {
   resolveL07BuFromAeCode,
@@ -49,6 +49,8 @@ import { downloadHierarchicalWorkbook } from "../../../lib/utils/excel-export";
 import { calculateTrialBalanceHeaderTotals } from "../../../lib/utils/trial-balance-header-totals";
 import { grossPayTotalsByMonth, normalizeGrossPayBusiness } from "../../../lib/utils/gross-pay";
 import { parsePayrollMonth } from "../../../lib/utils/hold-carryover";
+import { inferArisingYear, parseMonthFromFileName } from "../../../lib/utils/payroll-period";
+import { calculateReconciliationTotals } from "../../../lib/utils/reconciliation-sync";
 
 const fmt = (n: number) => {
   const rounded = Math.round(n);
@@ -75,30 +77,6 @@ const toRoman = (num: number) => {
     "XII",
   ];
   return roman[num] || num.toString();
-};
-
-const parseMonthFromFileName = (
-  fileName: string,
-  globalMonth?: string,
-): string | null => {
-  if (!fileName) return null;
-  const match = fileName.match(/\b(0?[1-9]|1[0-2])[./-](20\d{2})\b/);
-  if (match) {
-    const m = parseInt(match[1], 10);
-    const y = parseInt(match[2], 10);
-    return `${m < 10 ? "0" + m : m}.${y}`;
-  }
-  const tMatch = fileName.match(/(Th\w*|T|Month\s*)(0?[1-9]|1[0-2])\b/i);
-  if (tMatch) {
-    const m = parseInt(tMatch[2], 10);
-    const ref = globalMonth || "03.2026";
-    const refParts = ref.split(".");
-    const currentMonthNum = parseInt(refParts[0], 10) || 3;
-    const currentYearNum = parseInt(refParts[1], 10) || 2026;
-    const y = m > currentMonthNum ? currentYearNum - 1 : currentYearNum;
-    return `${m < 10 ? "0" + m : m}.${y}`;
-  }
-  return null;
 };
 
 const getNextMonthStr = (periodStr: string): string => {
@@ -176,7 +154,7 @@ const isSameMonthForSumIf = (rowMonthRaw?: string, workMonthRaw?: string): boole
     // Try matching formats like "tháng 3/2026", etc via regex
     const match = s.match(/(tháng|thg)?\s*(\d{1,2})\s*([./-])\s*(\d{4})/i);
     if (match) {
-      return { month: parseInt(match[2], 10), year: parseInt(match[3], 10) };
+      return { month: parseInt(match[2], 10), year: parseInt(match[4], 10) };
     }
     
     return null;
@@ -203,101 +181,6 @@ const isExactReportPeriod = (
 ) => {
   const reportMonth = String(row.reportMonth || row.month || "").trim();
   return reportMonth.length > 0 && isSameMonthForSumIf(reportMonth, period);
-};
-
-const isPastMonthHold = (row: any, currentMonthNum: number, currentYearNum: number): boolean => {
-  if (!row) return false;
-
-  const rawSource = String(row["Sheet Source"] || "").toUpperCase();
-  const isBonusSummer = rawSource.includes("BONUS") && (
-    rawSource.includes("SUMMER") || 
-    rawSource.includes("INSTRUCTOR") || 
-    rawSource.includes("INTROSTION")
-  );
-  if (isBonusSummer) return false;
-
-  let phatSinh = "";
-  for (const k of Object.keys(row)) {
-    const kNorm = k.toLowerCase()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/\u0111/g, "d")
-      .trim();
-    if (kNorm === "thang phat sinh") {
-      phatSinh = String(row[k] || "").trim();
-      break;
-    }
-  }
-
-  if (!phatSinh) {
-    phatSinh = String(
-      row["Tháng phát sinh"] || 
-      row["tháng phát sinh"] || 
-      row["Thang phat sinh"] || 
-      row["thang phat sinh"] || 
-      row["Tháng Phát Sinh"] ||
-      ""
-    ).trim();
-  }
-
-  if (phatSinh) {
-    const parts = phatSinh.split(/[./-]/);
-    if (parts.length === 2) {
-      const m = parseInt(parts[0], 10);
-      const y = parseInt(parts[1], 10);
-      let nghiepVu = String(row["Nghiệp vụ"] || "").trim().toUpperCase();
-      if (!nghiepVu) {
-        for (const k of Object.keys(row)) {
-          const kLower = k.toLowerCase();
-          if (kLower.includes("nghiệp vụ") || kLower.includes("nghiệp vụ") || kLower.includes("nghiep vu")) {
-            nghiepVu = String(row[k] || "").trim().toUpperCase();
-            break;
-          }
-        }
-      }
-      const isHoldOrCancel = nghiepVu.includes("HOLD") || nghiepVu.includes("CANCEL");
-      if (isHoldOrCancel && !isNaN(m) && !isNaN(y)) {
-        if (y < currentYearNum || (y === currentYearNum && m < currentMonthNum)) {
-          return true;
-        }
-      }
-    }
-  }
-
-  // Extract from any possible "Tình trạng thanh toán" or "Trạng thái" key
-  let tttt = "";
-  for (const k of Object.keys(row)) {
-    const kLower = k.toLowerCase();
-    if (kLower.includes("tình trạng thanh toán") || kLower.includes("tình trạng") || kLower.includes("tttt") || kLower.includes("tinh trang thanh toan")) {
-      tttt = String(row[k] || "");
-      break;
-    }
-  }
-  if (!tttt) {
-    tttt = String(row["Tình trạng thanh toán"] || row["Tình Trạng Thanh Toán"] || row["TÌNH TRẠNG THANH TOÁN"] || row["Tháng phát sinh"] || row["tháng phát sinh"] || row["Trạng thái"] || row["trạng thái"] || "");
-  }
-
-  const ttttLower = tttt.toLowerCase().trim();
-  if (ttttLower.includes("pending")) {
-    const pendingMatch = ttttLower.match(/pending\s*(?:tháng|thg|t)?\s*(\d+)(\s*([./-])\s*(\d+))?/i);
-    if (pendingMatch) {
-      const m = parseInt(pendingMatch[1], 10);
-      let y = currentYearNum;
-      
-      const yrMatch = ttttLower.match(/\b(202\d)\b/);
-      if (yrMatch) {
-        y = parseInt(yrMatch[1], 10);
-      } else if (m === 11 || m === 12) {
-        y = 2025;
-      }
-      
-      // If of a past month
-      if (y < currentYearNum || (y === currentYearNum && m < currentMonthNum)) {
-        return true;
-      }
-    }
-  }
-  return false;
 };
 
 interface BuRow {
@@ -386,11 +269,14 @@ export function HoldAddDashboard() {
     new Set([
       "Kỳ hiện tại",
       currentPeriod,
-      "Tháng 1/2026",
-      "Tháng 12/2025",
-      "Tháng 2/2026",
     ]),
   );
+  // The month chosen in the month bar always opens, whatever the year.
+  const [expandedPeriod, setExpandedPeriod] = useState(currentPeriod);
+  if (expandedPeriod !== currentPeriod) {
+    setExpandedPeriod(currentPeriod);
+    setExpanded((previous) => new Set([...previous, currentPeriod]));
+  }
 
   const getSavedDataForPeriod = useCallback((map: Record<string, any> | undefined, month: string) => {
     if (!map || !month) return undefined;
@@ -507,12 +393,7 @@ export function HoldAddDashboard() {
       if (dmMatch) {
          const m = parseInt(dmMatch[1], 10);
          if (m >= 1 && m <= 12) {
-           let y = currentPeriodYearNum;
-           // If extracted month > current month, it's likely from the previous year
-           if (m > currentPeriodMonthNum && (currentPeriodYearNum === 2025 || currentPeriodYearNum === 2026)) {
-             y = currentPeriodYearNum - 1;
-           }
-           return `Tháng ${m}/${y}`;
+           return `Tháng ${m}/${inferArisingYear(m, currentPeriodMonthNum, currentPeriodYearNum)}`;
          }
       }
 
@@ -521,13 +402,7 @@ export function HoldAddDashboard() {
       if (tMatch) {
         const m = parseInt(tMatch[1], 10);
         if (m >= 1 && m <= 12) {
-          let y = currentPeriodYearNum;
-          if (m === 11 || m === 12) {
-            y = currentPeriodYearNum === 2025 ? 2025 : (currentPeriodYearNum === 2026 ? 2025 : currentPeriodYearNum);
-          } else if (m > currentPeriodMonthNum && (currentPeriodYearNum === 2025 || currentPeriodYearNum === 2026)) {
-            y = currentPeriodYearNum - 1;
-          }
-          return `Tháng ${m}/${y}`;
+          return `Tháng ${m}/${inferArisingYear(m, currentPeriodMonthNum, currentPeriodYearNum)}`;
         }
       }
 
@@ -554,11 +429,7 @@ export function HoldAddDashboard() {
       const matchOnlyMonth = mStr.match(/\d+/);
       if (matchOnlyMonth) {
         const m = parseInt(matchOnlyMonth[0], 10);
-        let y = currentPeriodYearNum;
-        if (m > currentPeriodMonthNum && (currentPeriodYearNum === 2025 || currentPeriodYearNum === 2026)) {
-          y = currentPeriodYearNum - 1;
-        }
-        return y * 100 + m;
+        return inferArisingYear(m, currentPeriodMonthNum, currentPeriodYearNum) * 100 + m;
       }
       return 0;
     },
@@ -583,304 +454,19 @@ export function HoldAddDashboard() {
   }, [appData.Ae_Global_Inputs, appData.globalMonth]);
   const isMonthMatched = fileMonths.includes(selectedMonth);
 
-  const bulkPaymentDiff = useMemo(() => {
-    const currentMonthVal = appData.globalMonth || "03.2026";
-    const currentPeriodParts = currentMonthVal.split(".");
-    const currentMonthNum = parseInt(currentPeriodParts[0], 10) || 3;
-    const currentYearNum = parseInt(currentPeriodParts[1], 10) || 2026;
-    const targetMonthLabelComp = `Tháng ${currentMonthNum}/${currentYearNum}`;
-    const monthShortStrComp = `T${currentMonthNum}`;
-    const monthDashStrComp = `${currentMonthNum}/${currentYearNum}`;
-  
-    const monMatchComp = (s: string) => {
-      if (!s) return null;
-      const up = String(s).toUpperCase().trim();
-      const yrMatch = up.match(
-        /(?:THÁNG|THANG|T)?\s*(\d{1,2})(?:[./\- ]|NAM\s+|YEAR\s+)+(\d{4})/i,
-      );
-      if (yrMatch) {
-        const m = parseInt(yrMatch[1], 10);
-        const y = parseInt(yrMatch[2], 10);
-        return `Tháng ${m}/${y}`;
-      }
-      const mMatch = up.match(/(?:THÁNG|THANG|T)\s*(\d+)/i);
-      if (mMatch) {
-        const m = parseInt(mMatch[1], 10);
-        let y = currentYearNum;
-        if (m === 11 || m === 12) {
-          y = currentYearNum === 2025 ? 2025 : (currentYearNum === 2026 ? 2025 : currentYearNum);
-        } else if (m > currentMonthNum && (currentYearNum === 2025 || currentYearNum === 2026)) {
-          y = currentYearNum - 1;
-        }
-        return `Tháng ${m}/${y}`;
-      }
-      const dmMatch = up.match(/\b\d{1,2}[./-]\s*(\d{1,2})\b/);
-      if (dmMatch) {
-        const m = parseInt(dmMatch[1], 10);
-        let y = currentYearNum;
-        if (m > currentMonthNum && (currentYearNum === 2025 || currentYearNum === 2026)) {
-          y = currentYearNum - 1;
-        }
-        return `Tháng ${m}/${y}`;
-      }
-      return null;
-    };
-  
-    const isMonthInStrComp = (s: string) => {
-      const up = String(s || "").toUpperCase();
-      return (
-        up.includes(targetMonthLabelComp.toUpperCase()) ||
-        up.includes(monthShortStrComp.toUpperCase()) ||
-        up.includes(monthDashStrComp)
-      );
-    };
-
-    const sheet1Total = appData.Sheet1_AE?.data?.reduce(
-      (sum: number, r: any) => {
-        const rowMonthStr = String(r["Tháng báo cáo"] || r["_fileMonth"] || r["Tháng"] || "").trim();
-        if (rowMonthStr && !isSameMonthForSumIf(rowMonthStr, currentMonthVal)) return sum;
-        
-        let biz = String(r["Business"] || r["BU"] || "Unknown").trim().toUpperCase();
-        if (biz === "AHN_HP") biz = "AHP";
-        if (biz !== "AHN" && biz !== "AHP" && biz !== "ATH" && biz !== "ATN" && biz !== "APT") return sum;
-        
-        return sum + parseMoneyToNumber(
-          r["TOTAL PAYMENT"] || 
-          r["Total Payment"] || 
-          r["Payment Amount"] || 
-          r["Grand Total"] || 
-          r["GRAND TOTAL"] || 
-          r["PAYMENT AMOUNT"] || 
-          0
-        );
-      },
-      0
-    ) || 0;
-
-    const idToSheet1: Record<string, string> = {};
-    const nameToSheet1: Record<string, string> = {};
-    const accToSheet1: Record<string, string> = {};
-
-    appData.Sheet1_AE?.data?.forEach((row: any) => {
-      const id = String(row["ID Number"] || row["Mã AE"] || row["Mã ae"] || "").trim();
-      const name = removeVietnameseTones(row["Full name"] || row["Beneficiary Name"] || "").toUpperCase();
-      const acc = String(row["Bank Account Number"] || row["Beneficiary Account No."] || "").trim();
-      
-      let biz = row["Business"] || row["BU"] || "Unknown";
-      if (biz === "AHN_HP") biz = "AHP";
-      
-      if (id) idToSheet1[id] = biz;
-      if (name) nameToSheet1[name] = biz;
-      if (acc) accToSheet1[acc] = biz;
-    });
-
-    let holdTotal = 0;
-    appData.Hold_AE?.data?.forEach((row: any) => {
-      const rowMonthRaw = String(row["Tháng báo cáo"] || row["_fileMonth"] || row["Tháng"] || "").trim();
-      const extracted = monMatchComp(rowMonthRaw);
-
-      if (extracted && extracted !== targetMonthLabelComp) return;
-      if (!extracted && rowMonthRaw && !isMonthInStrComp(rowMonthRaw)) return;
-
-      let biz = row["BU"] || row["Business"] || "";
-      if (biz) biz = String(biz).trim().toUpperCase();
-      if (biz === "AHN_HP") biz = "AHP";
-
-      const id = String(row["ID Number"] || row["Mã AE"] || row["Mã ae"] || "").trim();
-      const name = removeVietnameseTones(row["Full name"] || row["Beneficiary Name"] || "").toUpperCase();
-      const acc = String(row["Bank Account Number"] || row["Beneficiary Account No."] || "").trim();
-
-      if (!biz || biz === "UNKNOWN") biz = idToSheet1[id];
-      if ((!biz || biz === "UNKNOWN") && acc) biz = accToSheet1[acc];
-      if ((!biz || biz === "UNKNOWN") && name) biz = nameToSheet1[name];
-
-      // fallback
-      if (!biz || biz === "UNKNOWN") {
-        const textToMatch = [ row["Sheet Source"], row["CENTER NOTE"], row["Mã ae"], row["Note"], row["Full name"] ]
-          .map(v => String(v || "").toUpperCase()).join(" ");
-        if (textToMatch.includes("HN") || textToMatch.includes("AHN")) biz = "AHN";
-        else if (textToMatch.includes("AHP") || textToMatch.includes("HAIPHONG")) biz = "AHP";
-        else if (textToMatch.includes("ATH") || textToMatch.includes("THANH HOA")) biz = "ATH";
-        else if (textToMatch.includes("ATN") || textToMatch.includes("THAI NGUYEN")) biz = "ATN";
-        else if (textToMatch.includes("APT") || textToMatch.includes("PHU THO")) biz = "APT";
-        else biz = "AHN";
-      }
-
-      if (biz === "AHN_HP") biz = "AHP";
-
-      if (biz !== "AHN" && biz !== "AHP" && biz !== "ATH" && biz !== "ATN" && biz !== "APT") return;
-
-      let val = parseMoneyToNumber(row["TOTAL PAYMENT"] || row["Grand Total"] || row["GRAND TOTAL"] || row["Payment Amount"] || 0);
-      const nghiepVu = String(row["Nghiệp vụ"] || "").toLowerCase();
-      const label = String(row["Sheet Source"] || "").toUpperCase() || (val >= 0 ? "ADD" : "HOLD");
-      const isHold = label.includes("HOLD") || nghiepVu.includes("hold");
-      const isAdd = label.includes("ADD") || (!isHold && val > 0) || nghiepVu.includes("add");
-
-      const command = String(row["Lệnh"] || "").trim().toUpperCase();
-      if (command === "-") return;
-      
-      const sheetSource = String(row["Sheet Source"] || "").toLowerCase();
-
-      if (sheetSource.includes("sheet 1 ae") || sheetSource.includes("sheet 1")) return;
-      if (row._dimmed) return;
-
-      const phatSinhRaw = String(row["Tháng phát sinh"] || row["tháng phát sinh"] || row["Thang phat sinh"] || "").trim();
-      const psMonth = monMatchComp(phatSinhRaw) || extracted;
-      const getMonthNumLocal = (mStr: string) => {
-        if (!mStr) return 0;
-        const match = mStr.match(/(\d+)\/(\d+)/);
-        if (match) {
-          return parseInt(match[2], 10) * 100 + parseInt(match[1], 10);
-        }
-        return 0;
-      };
-      const isTargetHC = (isHold || nghiepVu === "cancel" || nghiepVu.includes("cancel")) &&
-                          extracted === targetMonthLabelComp &&
-                          (psMonth ? getMonthNumLocal(psMonth) <= getMonthNumLocal(targetMonthLabelComp) : true);
-
-      if (isPastMonthHold(row, currentMonthNum, currentYearNum) && !isTargetHC) {
-        val = 0;
-      } else if (isAdd) {
-        val = Math.abs(val);
-      } else {
-        val = -Math.abs(val);
-      }
-
-      if (val !== 0) {
-        holdTotal += val;
-      }
-    });
-
-    const calculatedTotal = sheet1Total + holdTotal;
-
-    const aeTotal = appData.Bank_North_AE?.data?.reduce(
-      (sum: number, r: any) => {
-        const rowMonthRaw = String(r["Tháng báo cáo"] || r["_fileMonth"] || r["Tháng"] || "").trim();
-        const extracted = monMatchComp(rowMonthRaw);
-        
-        const fMonthRaw = String(r["_fileMonth"] || "").trim();
-        const fMonthExtracted = monMatchComp(fMonthRaw);
-        
-        let isMonthMatch = false;
-        if (fMonthExtracted === targetMonthLabelComp) {
-          isMonthMatch = true;
-        } else if (extracted && extracted === targetMonthLabelComp) {
-          isMonthMatch = true;
-        } else if (!extracted && rowMonthRaw && isMonthInStrComp(rowMonthRaw)) {
-          isMonthMatch = true;
-        }
-
-        if (!isMonthMatch) return sum;
-
-        // Resolve business unit for each bank row to ensure we only sum AHN & AHP
-        let biz = r["Business"] || r["BU"] || "";
-        if (biz) biz = String(biz).trim().toUpperCase();
-        if (biz === "AHN_HP") biz = "AHP";
-
-        const id = String(r["ID Number"] || r["Mã AE"] || r["Mã ae"] || "").trim();
-        const name = removeVietnameseTones(r["Full name"] || r["Beneficiary Name"] || "").toUpperCase();
-        const acc = String(r["Bank Account Number"] || r["Beneficiary Account No."] || "").trim();
-
-        if (!biz || biz === "UNKNOWN") biz = idToSheet1[id];
-        if ((!biz || biz === "UNKNOWN") && acc) biz = accToSheet1[acc];
-        if ((!biz || biz === "UNKNOWN") && name) biz = nameToSheet1[name];
-
-        // fallback based on text in the bank row
-        if (!biz || biz === "UNKNOWN") {
-          const textToMatch = [ r["Sheet Source"], r["CENTER NOTE"], r["Mã ae"], r["Note"], r["Full name"], r["Payment details"] ]
-            .map(v => String(v || "").toUpperCase()).join(" ");
-          if (textToMatch.includes("HN") || textToMatch.includes("AHN")) biz = "AHN";
-          else if (textToMatch.includes("AHP") || textToMatch.includes("HAIPHONG")) biz = "AHP";
-          else if (textToMatch.includes("ATH") || textToMatch.includes("THANH HOA")) biz = "ATH";
-          else if (textToMatch.includes("ATN") || textToMatch.includes("THAI NGUYEN")) biz = "ATN";
-          else if (textToMatch.includes("APT") || textToMatch.includes("PHU THO")) biz = "APT";
-          else biz = "AHN"; // default fallback to AHN
-        }
-
-        if (biz === "AHN_HP") biz = "AHP";
-
-        if (biz !== "AHN" && biz !== "AHP" && biz !== "ATH" && biz !== "ATN" && biz !== "APT") return sum;
-
-        return sum + (parseMoneyToNumber(r["TOTAL PAYMENT"]) || 0);
-      },
-      0
-    ) || 0;
-
-    return calculatedTotal - aeTotal;
-  }, [
-    appData.Sheet1_AE?.data,
-    appData.Hold_AE?.data,
-    appData.Bank_North_AE?.data,
-    appData.globalMonth
-  ]);
+  // The same calculation as Reconcile in Bulk Payment, so both screens agree:
+  // a carried HOLD was deducted in its own month and CANCEL never moves money.
+  const reconciliation = useMemo(() => calculateReconciliationTotals({
+    Sheet1_AE: appData.Sheet1_AE, SavedGrossPayByMonth: appData.SavedGrossPayByMonth, Hold_AE: appData.Hold_AE,
+    Bank_North_AE: appData.Bank_North_AE, BankExport: appData.BankExport,
+    TransactionActivity: appData.TransactionActivity, TransactionMonthCache: appData.TransactionMonthCache,
+    globalMonth: appData.globalMonth,
+  }, selectedMonth), [appData.Sheet1_AE, appData.SavedGrossPayByMonth, appData.Hold_AE, appData.Bank_North_AE,
+    appData.BankExport, appData.TransactionActivity, appData.TransactionMonthCache, appData.globalMonth, selectedMonth]);
+  const bulkPaymentDiff = reconciliation.expected - reconciliation.actual;
 
   const isBulkDiffZero = Math.abs(bulkPaymentDiff) < 1;
   const isOkToDisplayValues = isMonthMatched && isBulkDiffZero;
-
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const _discrepancyCandidates = useMemo(() => {
-    const list: { type: string; label: string; amount: number }[] = [];
-    const targetDiff = Math.abs(bulkPaymentDiff);
-    if (targetDiff < 1) return list;
-
-    const holdRows = appData.Hold_AE?.data || [];
-    const bankRows = appData.Bank_North_AE?.data || [];
-
-    // Single rows from Hold_AE matching targetDiff
-    holdRows.forEach((r: any, idx: number) => {
-      const val = parseMoneyToNumber(r["TOTAL PAYMENT"] || r["TOTAL"] || r["Total"] || 0);
-      const absVal = Math.abs(val);
-      if (Math.abs(absVal - targetDiff) < 10) {
-        list.push({
-          type: "Hold/Add Row",
-          label: `Bảng Hold AE (Dòng #${idx + 1}): AE "${r["Full name"] || "N/A"}" có số tiền ${val.toLocaleString()} (Bản ghi ở nguồn Hold đang ${val < 0 ? "trừ" : "cộng"} số tiền này).`,
-          amount: val
-        });
-      }
-    });
-
-    // Single rows from Bank_North_AE matching targetDiff
-    bankRows.forEach((r: any, idx: number) => {
-      const val = parseMoneyToNumber(r["TOTAL PAYMENT"] || r["Payment Amount"] || 0);
-      const absVal = Math.abs(val);
-      if (Math.abs(absVal - targetDiff) < 10) {
-        list.push({
-          type: "Bank North Row",
-          label: `Bảng Bank North (Dòng #${idx + 1}): AE "${r["Full name"] || r["Beneficiary Name"] || "N/A"}" có số tiền thanh toán thực tế là ${val.toLocaleString()}.`,
-          amount: val
-        });
-      }
-    });
-
-    // Pair of rows from Hold_AE matching targetDiff (if row counts under 500 to keep it highly performant)
-    if (list.length < 5 && holdRows.length < 500) {
-      for (let i = 0; i < holdRows.length; i++) {
-        const val1 = parseMoneyToNumber(holdRows[i]["TOTAL PAYMENT"] || 0);
-        const name1 = holdRows[i]["Full name"] || "N/A";
-        for (let j = i + 1; j < holdRows.length; j++) {
-          const val2 = parseMoneyToNumber(holdRows[j]["TOTAL PAYMENT"] || 0);
-          const name2 = holdRows[j]["Full name"] || "N/A";
-
-          if (Math.abs(Math.abs(val1) + Math.abs(val2) - targetDiff) < 10) {
-            list.push({
-              type: "Hold Pair (Sum)",
-              label: `Khớp tổng 2 dòng Hold: "${name1}" (${val1.toLocaleString()}) + "${name2}" (${val2.toLocaleString()}) = ${(Math.abs(val1) + Math.abs(val2)).toLocaleString()}.`,
-              amount: Math.abs(val1) + Math.abs(val2)
-            });
-          }
-          if (Math.abs(val1 + val2 - targetDiff) < 10) {
-            list.push({
-              type: "Hold Pair (Sum)",
-              label: `Khớp tổng 2 dòng Hold: "${name1}" (${val1.toLocaleString()}) & "${name2}" (${val2.toLocaleString()}) = ${(val1 + val2).toLocaleString()}.`,
-              amount: val1 + val2
-            });
-          }
-        }
-      }
-    }
-
-    return list.slice(0, 5); // display top 5 most relevant possibilities
-  }, [appData.Hold_AE?.data, appData.Bank_North_AE?.data, bulkPaymentDiff]);
 
   const data = useMemo(() => {
     const sheet1Rows = appData.Sheet1_AE?.data || [];
@@ -1782,8 +1368,14 @@ export function HoldAddDashboard() {
     return map;
   }, [data, currentPeriod]);
   const monthKeys = useMemo(() => {
-    return [...grouped.keys()].sort((a, b) => getMonthNum(b) - getMonthNum(a));
-  }, [grouped, getMonthNum]);
+    return [...grouped.keys()]
+      .filter((month) => yearFilter === "all" || month.endsWith(yearFilter))
+      .sort((a, b) => getMonthNum(b) - getMonthNum(a));
+  }, [grouped, getMonthNum, yearFilter]);
+  const yearOptions = useMemo(
+    () => [...new Set([...grouped.keys()].map((month) => month.match(/20\d{2}/)?.[0]).filter((year): year is string => !!year))].sort().reverse(),
+    [grouped],
+  );
   const grossPayByMonth = useMemo(() => {
     const totals = grossPayTotalsByMonth(appData.Sheet1_AE.data);
     for (const [month, saved] of Object.entries(appData.SavedGrossPayByMonth || {})) {
@@ -2305,7 +1897,9 @@ export function HoldAddDashboard() {
                   <p className="text-xs text-rose-800" style={{ lineHeight: "1.4" }}>
                     {!isMonthMatched
                       ? `Tháng được chọn trên sidebar (${selectedMonth}) chưa trùng khớp với bất kỳ dòng THÁNG nào của file AE tải lên (${fileMonths.join(", ") || "Chưa tải file"}).`
-                      : `Sự chênh lệch tài chính giữa (Sheet 1 + Hoạt động Hold AE) & Bank North AE khác 0 (Chênh lệch hiện tại: ${fmt(bulkPaymentDiff)}).`}
+                      : reconciliation.hasActual
+                        ? `Gross Pay + Deductions của tháng ${selectedMonth} lệch ${fmt(bulkPaymentDiff)} so với số chuyển khoản. Xem chi tiết ở Bulk Payment, tab Reconcile.`
+                        : `Tháng ${selectedMonth} chưa có dữ liệu chuyển khoản để đối chiếu với Gross Pay + Deductions.`}
                   </p>
                 </div>
               </div>
@@ -2373,7 +1967,9 @@ export function HoldAddDashboard() {
                   </SelectTrigger>
                   <SelectContent className="bg-white dark:bg-card border border-[#e7dbdc] z-[99999]">
                     <SelectItem value="all">Tất cả</SelectItem>
-                    <SelectItem value="2026">2026</SelectItem>
+                    {yearOptions.map((year) => (
+                      <SelectItem key={year} value={year}>{year}</SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
                 <Button

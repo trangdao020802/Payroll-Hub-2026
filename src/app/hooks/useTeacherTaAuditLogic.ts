@@ -5,7 +5,7 @@ import { runAuditComputation } from "../workers/audit.worker";
 import * as XLSX from "xlsx";
 import { useAppData } from "../lib/contexts/AppDataContext";
 import { CENTER_MAPPING, getCenterInfoByAECode, getCenterInfoByL07, mapL07 } from "../lib/utils/center-utils";
-import { getVal, getExcelFileBuffer } from "../lib/utils/data-utils";
+import { getVal, getExcelFileBuffer, parseDurationHours } from "../lib/utils/data-utils";
 import { sanitizeAllowedTaRules } from "../lib/utils/allowed-ta-rules";
 
 // ==========================================
@@ -23,8 +23,6 @@ export function useTeacherTaAuditLogic(rosterData: any[], fromDate: string, toDa
   const [isProcessing, setIsProcessing] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [fuzzyThreshold, setFuzzyThreshold] = useState(75);
-  // Cache key: trÃ¡nh re-run worker khi inputs khÃ´ng Ä‘á»•i vá» ná»™i dung
-  const lastParamsCacheRef = useRef<string>("");
   const workerRef = useRef<Worker | null>(null);
 
   // NGUỒN 1: File Timesheet của Giáo Viên
@@ -112,19 +110,8 @@ export function useTeacherTaAuditLogic(rosterData: any[], fromDate: string, toDa
         const gio_ra = String(getVal(row, ["to", "end", "end time", "đến"]) || "").trim();
         
         const rawDuration = getVal(row, ["duration", "quy ra số giờ làm", "total", "actual hours", "working hours", "giờ làm", "số giờ", "hours", "tk_duration", "total hours", "tổng giờ", "time"]);
-        let duration = 0;
-        if (typeof rawDuration === "number") {
-          duration = rawDuration;
-        } else if (rawDuration) {
-          const sv = String(rawDuration).trim().replace(",", ".");
-          if (sv.includes(":")) {
-            const p = sv.split(":");
-            duration = (parseInt(p[0]) || 0) + (parseInt(p[1]) || 0) / 60;
-          } else {
-            duration = parseFloat(sv) || 0;
-          }
-        }
-        
+        const duration = parseDurationHours(rawDuration);
+
         const notes = String(getVal(row, ["notes", "note", "ghi chú", "ghi chu", "remarks"]) || "").trim();
 
         return {
@@ -233,7 +220,6 @@ export function useTeacherTaAuditLogic(rosterData: any[], fromDate: string, toDa
     () => sanitizeAllowedTaRules(appData.Q_AllowedTARules),
     [appData.Q_AllowedTARules],
   );
-  const allowedTaRulesKey = useMemo(() => JSON.stringify(allowedTaRules), [allowedTaRules]);
   const centerMappingParam = useMemo(() => CENTER_MAPPING || {}, []);
 
   useEffect(() => {
@@ -249,11 +235,6 @@ export function useTeacherTaAuditLogic(rosterData: any[], fromDate: string, toDa
       }, 0);
       return;
     }
-
-    // Cache check: khÃ´ng gá»­i worker náº¿u params giá»‘ng há»‡t láº§n trÆ°á»›c
-    const cacheKey = `audit-in-class-v3|${fileNameA}|${fromDate}|${toDate}|${rosterData.length}|${fileAData.length}|${checkTAsDataRaw.length}|${allowedTaRulesKey}`;
-    if (cacheKey === lastParamsCacheRef.current) return;
-    lastParamsCacheRef.current = cacheKey;
 
     // Terminate previous worker náº¿u cÃ²n Ä‘ang cháº¡y
     if (workerRef.current) {
@@ -324,7 +305,7 @@ export function useTeacherTaAuditLogic(rosterData: any[], fromDate: string, toDa
     return () => {
       if (workerRef.current) { workerRef.current.terminate(); workerRef.current = null; }
     };
-  }, [fileAData, rosterData, fromDate, toDate, checkTAsDataRaw, fileNameA, fuzzyThreshold, centerMappingParam, allowedTaRules, allowedTaRulesKey]);
+  }, [fileAData, rosterData, fromDate, toDate, checkTAsDataRaw, fileNameA, centerMappingParam, allowedTaRules]);
 
   const fileNameB = appData.Timesheet_RosterFileName || "";
   const fileNameConfig = appData.Q_CheckTAsFileName || "";

@@ -56,6 +56,14 @@ Khi **Center/L07 = MKT LOCAL NORTH**, đây là nhóm nguồn; **Class**, **Char
 
 Nút **Xử lý** ở Setting Master không còn chạy lại mọi file trong danh sách. Nếu danh sách đã có file xử lý thành công trước đó, app mở hộp thoại **Chọn file để xử lý**: file mới và file lỗi lần trước được chọn sẵn, file đã xử lý thì không. Bấm **Xử lý N file** để chỉ chạy các file đã chọn; dữ liệu (kể cả chỉnh sửa) của file không chọn được giữ nguyên. Muốn xử lý lại file cũ thì tích file đó (hoặc **Chọn tất cả**); hộp thoại sẽ cảnh báo rằng dữ liệu của file đó trong tháng tương ứng sẽ được thay bằng dữ liệu gốc. Khi chưa có file nào xử lý xong, nút Xử lý chạy tất cả như trước, không hỏi.
 
+### Cột Tháng
+
+Gõ thẳng tháng vào ô: `12.2025`, `1/2026`, `2025-12`, `122025`, `T12` hoặc chỉ `12` (app tự chọn năm gần tháng đang chọn nhất). Enter hoặc bấm ra ngoài để nhận, Esc để bỏ, phím ↑ ↓ để tăng giảm từng tháng. Biểu tượng lịch cho chọn tháng của năm bất kỳ. Nếu tên file ghi tháng khác với ô Tháng, app hiện nút **Tên file: MM.YYYY** để đổi nhanh. Đổi tháng của file đã xử lý thì file trở về **Sẵn sàng**; xử lý lại sẽ đọc file vào tháng mới, còn dữ liệu của tháng cũ vẫn được giữ.
+
+### Cảnh báo sau khi xử lý
+
+Thông báo kết quả liệt kê số dòng và số tiền không được đưa vào: Sheet 1 thiếu ID Number, BANK thiếu số tài khoản, và dòng trùng giữa các sheet hoặc file (chỉ tính một lần). Hai dòng giống hệt nhau trong cùng một sheet được coi là hai khoản riêng và đều được tính.
+
 ## Master · Cột Tỉnh
 
 Mọi bảng Master (Gross Pay, Deductions, Bulk Payment, Pivot Master) có cột **Tỉnh** đặt ngay sau L07. Tỉnh được tra từ L07 theo danh sách trung tâm của Bulk Payment trong `src/app/lib/utils/province.ts` (ví dụ `HN0007.VQN` → HÀ NỘI, `VIN001.CTG` → NGHỆ AN, `Hai Phong` → HẢI PHÒNG; CAMBRIDGE, CONTEST và AA giữ nguyên tên). Mã viết tắt đã có trong danh mục trung tâm, như `HP1.LHP`, cũng được nhận.
@@ -74,6 +82,10 @@ Dòng có L07 là MKT Local North (kể cả `MKT LOCAL NORTH_HP/_TH/_TN/_PT`) �
 Nút **Đối chiếu MKT** ở Pivot Master có thêm bảng **Theo tỉnh**: Gross Pay, Roster và Roster − Gross Pay của từng tỉnh. Gross Pay của mỗi người được tính trọn vào đúng tỉnh hiện ở cột Tỉnh, còn Roster tính theo TÁCH TỈNH của từng dòng như trong file Roster. Vì vậy tổng các tỉnh luôn bằng tổng Gross Pay (FINAL NORTH) và tổng Roster (file MKT Local North); người có Roster ở nhiều tỉnh sẽ hiện chênh lệch ở các tỉnh phụ. Gross Pay chưa có Roster nằm ở dòng "Chưa rõ tỉnh". Bảng cũng báo số tiền Roster có TÁCH TỈNH khác tỉnh của Charge To Center.
 
 File MKT Local North đã tải trước bản này cần được tải lên và xử lý lại ở Setting Master để app đọc được cột TÁCH TỈNH.
+
+## Timesheet · Cách tính tổng
+
+Tổng lương của nhân viên và trung tâm là tổng tiền của từng dòng chi tiết, nên đơn giá sửa ở Type Rates có tác dụng ở cả hai nơi. Loại công việc không có trong bảng đơn giá được trả theo đơn giá Admin. Số giờ lấy theo From và To; nếu một trong hai ô không đọc được thì lấy cột số giờ (đọc được `1.5`, `1,5`, `1:30`, `1h30`).
 
 ## Bulk Payment · Tất cả tháng
 

@@ -105,6 +105,8 @@ test("a corrected Master applies to the saved month only after unlock and surviv
 
   // An older build could store the revised source while leaving both working tables frozen.
   const legacy = structuredClone(staged);
+  // Node clones a File into an unnamed Blob; browsers keep the File.
+  legacy.Ae_Global_Inputs[0].fileObj = corrected;
   delete legacy.TransactionMonthCache?.pendingMaster;
   for (const row of legacy.Hold_AE_Source?.data || []) row._uploadTimestamp = "2026-09-04T00:00:00Z";
   harness.setData(legacy);

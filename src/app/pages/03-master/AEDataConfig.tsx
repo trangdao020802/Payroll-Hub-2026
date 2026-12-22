@@ -1,4 +1,5 @@
-import { processMasterAEData, parseMonthFromFileName, type AERow } from "../../lib/utils/master-ae-processing";
+import { guessMasterRegion, parseMonthFromFileName } from "../../lib/utils/payroll-period";
+import { processMasterAEData, type AERow } from "../../lib/utils/master-ae-processing";
 import "./master-config.css";
 import { TableRestoreButton } from '../../components/TableRestoreButton';
 import { chooseExcelExport } from "../../components/ExportScopeDialog";
@@ -57,9 +58,12 @@ import { ColumnMappingDialog } from "./components/ColumnMappingDialog";
 import { MasterProcessDialog } from "./components/MasterProcessDialog";
 import {
   defaultMasterProcessSelection,
+  masterInputMonth,
+  masterInputState,
   needsMasterProcessChoice,
   processableMasterInputs,
 } from "../../lib/utils/master-process-selection";
+import { MonthField } from "../../components/shared/MonthField";
 import { ConfirmDialog } from "../../components/shared/ConfirmDialog";
 import {
 
@@ -299,6 +303,18 @@ export function AEDataConfig({
     setDeleteTargetId(null);
   };
 
+  const changeMonth = (row: AERow, month: string) => {
+    const previous = masterInputMonth(row, appData.globalMonth);
+    if (month === previous) return;
+    updateRow(row.id, "month", month);
+    if (masterInputState(row) === "processed") {
+      toast.info(
+        `File này đã xử lý vào tháng ${previous}. Bấm “Xử lý” để đọc lại vào tháng ${month}; dữ liệu đã có của tháng ${previous} vẫn được giữ.`,
+        { duration: 10000 },
+      );
+    }
+  };
+
   const updateRow = (id: string, field: keyof AERow, value: any) => {
     updateAppData((prev) => ({
       ...prev,
@@ -319,10 +335,14 @@ export function AEDataConfig({
             updated.bank = "MKT LOCAL NORTH";
           }
           if (field === "name") {
-            const guessedMonth = parseMonthFromFileName(value);
+            const guessedMonth = parseMonthFromFileName(value, prev.globalMonth);
             if (guessedMonth) {
               updated.month = guessedMonth;
             }
+          }
+          // A processed file moved to another month still has to be read into it.
+          if (updated.month !== row.month && masterInputState(row) === "processed") {
+            updated.status = "ready";
           }
           return updated;
         }
@@ -334,16 +354,6 @@ export function AEDataConfig({
   const handleFileUpload = async (id: string, file: File) => {
     const allowedExtensions = [".xlsx", ".xls", ".csv", ".gsheet"];
     const maxSize = 100 * 1024 * 1024; // 100MB
-
-    const guessBank = (name: string) => {
-      const u = name.toUpperCase();
-      if (u.includes("MKT") || u.includes("MARKETING")) return "MKT LOCAL NORTH";
-      if (u.includes("NORTH")) return "NORTH";
-      if (u.includes(" TN") || u.includes(" THAI NGUYEN") || u.includes("_TN_") || u.includes("TN.")) return "THAI NGUYEN";
-      if (u.includes(" TH") || u.includes(" THANH HOA") || u.includes("_TH_") || u.includes("TH.")) return "THANH HOA";
-      if (u.includes(" PT") || u.includes(" PHU THO") || u.includes("_PT_") || u.includes("PT.")) return "PHU THO";
-      return "";
-    };
 
     const fileExtension = file.name
       .substring(file.name.lastIndexOf("."))
@@ -365,7 +375,7 @@ export function AEDataConfig({
     setIsProcessing(true);
     setProcessingMessage("Đang tự động map cột...");
     try {
-      const guessedBank = guessBank(file.name);
+      const guessedBank = guessMasterRegion(file.name);
       const parsed = await parseMasterFileInWorker(
         file,
         guessedBank === "MKT LOCAL NORTH",
@@ -385,7 +395,7 @@ export function AEDataConfig({
                 status: "Uploaded",
                 bank: guessedBank || row.bank,
                 month:
-                  parseMonthFromFileName(file.name) ||
+                  parseMonthFromFileName(file.name, prev.globalMonth) ||
                   row.month ||
                   prev.globalMonth,
                 columnMapping: parsed.mapping,
@@ -544,21 +554,11 @@ export function AEDataConfig({
       status: string;
     }[] = [];
 
-    const guessBank = (name: string) => {
-      const u = name.toUpperCase();
-      if (u.includes("MKT") || u.includes("MARKETING")) return "MKT LOCAL NORTH";
-      if (u.includes("NORTH")) return "NORTH";
-      if (u.includes(" TN") || u.includes(" THAI NGUYEN") || u.includes("_TN_") || u.includes("TN.")) return "THAI NGUYEN";
-      if (u.includes(" TH") || u.includes(" THANH HOA") || u.includes("_TH_") || u.includes("TH.")) return "THANH HOA";
-      if (u.includes(" PT") || u.includes(" PHU THO") || u.includes("_PT_") || u.includes("PT.")) return "PHU THO";
-      return "";
-    };
-
     const activeChoices = choices.filter((choice) => choice.action !== "skip");
     for (let index = 0; index < activeChoices.length; index++) {
       const choice = activeChoices[index];
 
-      const guessedBank = guessBank(choice.file.name);
+      const guessedBank = guessMasterRegion(choice.file.name);
       const id =
         choice.action === "update" && choice.targetId
           ? choice.targetId
@@ -580,7 +580,7 @@ export function AEDataConfig({
           status: "ready",
           fileObj: choice.file,
           bank: guessedBank,
-          month: parseMonthFromFileName(choice.file.name) || appData.globalMonth || "",
+          month: parseMonthFromFileName(choice.file.name, appData.globalMonth) || appData.globalMonth || "",
           columnMapping: {},
         });
       }
@@ -596,7 +596,7 @@ export function AEDataConfig({
               status: update.status,
               bank: update.bank || row.bank,
               month:
-                parseMonthFromFileName(update.file.name) ||
+                parseMonthFromFileName(update.file.name, appData.globalMonth) ||
                 row.month ||
                 appData.globalMonth,
               columnMapping: update.columnMapping,
@@ -931,7 +931,10 @@ export function AEDataConfig({
                 </tr>
               </thead>
               <tbody className="bg-card text-card-foreground">
-                {paginatedData.map((row, idx) => (
+                {paginatedData.map((row, idx) => {
+                  const month = masterInputMonth(row, appData.globalMonth);
+                  const nameMonth = parseMonthFromFileName(row.name, month);
+                  return (
                     <tr
                       key={row.id}
                       className="group transition-colors hover:bg-muted/20"
@@ -1000,22 +1003,23 @@ export function AEDataConfig({
                         }}
                         className="border-b border-r border-border text-center min-w-[110px]"
                       >
-                        <select
+                        <MonthField
                           id={`month-${row.id}`}
-                          name={`month-${row.id}`}
-                          value={row.month || parseMonthFromFileName(row.name) || appData.globalMonth || "03.2026"}
-                          onChange={(e) =>
-                            updateRow(row.id, "month", e.target.value)
-                          }
-                          className="w-full bg-transparent border-none focus:ring-0 text-[0.875rem] font-bold text-foreground/70 p-0 uppercase cursor-pointer appearance-none tracking-wider text-center"
-                        >
-                          {[
-                            "01.2026", "02.2026", "03.2026", "04.2026", "05.2026", "06.2026",
-                            "07.2026", "08.2026", "09.2026", "10.2026", "11.2026", "12.2026"
-                          ].map((m) => (
-                            <option key={m} value={m} className="text-foreground font-normal">{m}</option>
-                          ))}
-                        </select>
+                          label={`Tháng của ${row.name || "file"}`}
+                          value={month}
+                          reference={appData.globalMonth}
+                          onChange={(value) => changeMonth(row, value)}
+                        />
+                        {nameMonth && nameMonth !== month && (
+                          <button
+                            type="button"
+                            onClick={() => changeMonth(row, nameMonth)}
+                            title={`Tên file ghi tháng ${nameMonth}. Bấm để dùng tháng này.`}
+                            className="mt-1 whitespace-nowrap rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[0.6875rem] font-semibold tabular-nums text-amber-900 transition-colors hover:bg-amber-100 active:scale-[0.98]"
+                          >
+                            Tên file: {nameMonth}
+                          </button>
+                        )}
                       </td>
                       <td
                         style={{
@@ -1121,7 +1125,8 @@ export function AEDataConfig({
                         </button>
                       </td>
                     </tr>
-                  ))}
+                  );
+                })}
               </tbody>
             </table>
 

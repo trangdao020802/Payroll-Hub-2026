@@ -1,5 +1,6 @@
 import { parseMoneyToNumber } from "./data-utils";
 import { resolveL07BuFromAeCode } from "./center-utils";
+import { inferArisingYear } from "./payroll-period";
 import { hasRequiredDeductionsFields, type DeductionsRow, type IndexedDeductionsRow } from "./deductions-row-validation";
 import { getDeductionsSourceMonth, resolveDeductionsSheetSource } from "./deductions-sheet-source";
 
@@ -34,16 +35,7 @@ function deriveDeductionsRow(row: DeductionsRow, sourceIndex: number, reportMont
     if (originMatch) {
       originMonthNum = parseInt(originMatch[0], 10);
     }
-    if (originMonthNum === 11 || originMonthNum === 12) {
-      originYearNum = currentYearNum === 2025 ? 2025 : (currentYearNum === 2026 ? 2025 : currentYearNum);
-    } else if (
-      originMonthNum > currentMonthNum &&
-      (currentYearNum === 2025 || currentYearNum === 2026)
-    ) {
-      originYearNum = currentYearNum - 1;
-    } else {
-      originYearNum = currentYearNum;
-    }
+    originYearNum = inferArisingYear(originMonthNum, currentMonthNum, currentYearNum);
   }
   const finalReportingMonthStr = `${String(originMonthNum).padStart(2, "0")}.${originYearNum}`;
 
@@ -78,9 +70,7 @@ function deriveDeductionsRow(row: DeductionsRow, sourceIndex: number, reportMont
       if (ssMatch) {
         itemMonthNum = parseInt(ssMatch[1], 10);
       }
-      if (itemMonthNum > originMonthNum && originMonthNum <= 6 && (originYearNum === 2025 || originYearNum === 2026)) {
-        itemYearNum = originYearNum - 1;
-      }
+      itemYearNum = inferArisingYear(itemMonthNum, originMonthNum, originYearNum);
     }
   }
 

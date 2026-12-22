@@ -1,4 +1,6 @@
+import { parsePayrollMonth } from "./hold-carryover";
 import type { AERow } from "./master-ae-processing";
+import { parseMonthFromFileName } from "./payroll-period";
 
 /** Where a Setting Master file stands: never processed, processed, or failed last time. */
 export type MasterInputState = "new" | "processed" | "error";
@@ -31,4 +33,10 @@ export function defaultMasterProcessSelection(inputs: readonly AERow[]): Set<str
 /** Ask which files to process only when some were processed before. */
 export function needsMasterProcessChoice(inputs: readonly AERow[]): boolean {
   return processableMasterInputs(inputs).some((row) => masterInputState(row) === "processed");
+}
+
+/** Month (MM.YYYY) a Setting Master file will be processed into. */
+export function masterInputMonth(row: Pick<AERow, "month" | "name">, globalMonth?: string): string {
+  const month = row.month || parseMonthFromFileName(row.name, globalMonth) || globalMonth || "03.2026";
+  return parsePayrollMonth(month)?.dot || month;
 }

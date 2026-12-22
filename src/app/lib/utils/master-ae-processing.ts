@@ -27,6 +27,8 @@ import {
 } from "./center-utils";
 import { readMasterMktRosterSheet } from "./master-mkt-roster";
 import { normalizeGrossPaySpecialCenter } from "./master-special-centers";
+import { createImportNotes } from "./master-import-notes";
+import { parseMonthFromFileName } from "./payroll-period";
 
 function cleanIDNumber(val: any): string {
   return formatIdNumber(val);
@@ -37,34 +39,23 @@ function cleanFullName(val: any): string {
   const str = String(val).trim();
   return removeVietnameseTones(str).toUpperCase();
 }
-export function parseMonthFromFileName(fileName: string, globalMonth?: string): string | null {
-  if (!fileName) return null;
-  // Match patterns like 1.2026, 01.2026, 12.2026, or with dashes/slashes 01-2026
-  const match = fileName.match(/\b(0?[1-9]|1[0-2])[./-](20\d{2})\b/);
-  if (match) {
-    const m = parseInt(match[1], 10);
-    const y = parseInt(match[2], 10);
-    return `${m < 10 ? "0" + m : m}.${y}`;
-  }
-  // Try backup pattern: Month name or single digits like T1.2026 or Thang 1
-  const tMatch = fileName.match(/(Th\w*|T|Month\s*)(0?[1-9]|1[0-2])\b/i);
-  if (tMatch) {
-    const m = parseInt(tMatch[2], 10);
-    const ref = globalMonth || "03.2026";
-    const refParts = ref.split(".");
-    const currentMonthNum = parseInt(refParts[0], 10) || 3;
-    const currentYearNum = parseInt(refParts[1], 10) || 2026;
-    let y = currentYearNum;
-    // Explicitly force 2025 for months 11 and 12 as requested
-    if (m === 11 || m === 12) {
-      y = 2025;
-    } else if (m > currentMonthNum) {
-      y = currentYearNum - 1;
-    }
-    return `${m < 10 ? "0" + m : m}.${y}`;
-  }
-  return null;
+/**
+ * Numbers equal rows inside one source. The same employee can be paid the same
+ * amount twice in one sheet (two contracts, two pay periods), so both rows
+ * count; the same row read again from another sheet or file is still one.
+ */
+function createOccurrenceCounter() {
+  const counts = new Map<string, number>();
+  return (source: string | undefined, key: string): string => {
+    const countKey = `${source || ""}\n${key}`;
+    const count = (counts.get(countKey) || 0) + 1;
+    counts.set(countKey, count);
+    return `${key}#${count}`;
+  };
 }
+
+const masterRowFile = (row: Record<string, unknown>): string =>
+  String(row._masterInputId || row["TÊN FILE"] || row._sourceFile || "");
 
 export interface AERow {
   id: string;
@@ -186,6 +177,8 @@ export async function processMasterAEData(
     const soSanhAeData: any[] = [];
     const rosterDataToAppend: any[] = [];
     const statusById = new Map<string, string>();
+    const rowSheet = new Map<object, string>();
+    const importNotes = createImportNotes();
     const bankSources: MasterSourceScope[] = [];
     const holdSources: MasterSourceScope[] = [];
     const grossSources: MasterSourceScope[] = [];
@@ -230,7 +223,7 @@ export async function processMasterAEData(
       const item = targets[i];
       if (!item.fileObj) continue;
 
-      const itemMonth = item.month || parseMonthFromFileName(item.name || item.fileObj.name) || appData.globalMonth || "03.2026";
+      const itemMonth = item.month || parseMonthFromFileName(item.name || item.fileObj.name, appData.globalMonth) || appData.globalMonth || "03.2026";
       const parsedMonth = parsePayrollMonth(itemMonth);
       if (!parsedMonth) {
         statusById.set(item.id, "Error: Tháng báo cáo không hợp lệ");
@@ -286,6 +279,7 @@ export async function processMasterAEData(
         );
         for (const parsedSheet of parsedWorkbook.sheets) {
           const { sheetName, rows } = parsedSheet;
+          const sheetStarts = [[sheet1Data, sheet1Data.length], [bankData, bankData.length]] as const;
           try {
             if (!rows.length) continue;
 
@@ -1137,6 +1131,10 @@ export async function processMasterAEData(
               `Lỗi xử lý sheet ${sheetName} trong file ${item.name}:`,
               sheetError,
             );
+          } finally {
+            for (const [sheetRows, start] of sheetStarts) {
+              for (let index = start; index < sheetRows.length; index++) rowSheet.set(sheetRows[index], `${item.id}|${sheetName}`);
+            }
           }
         }
 
@@ -1181,7 +1179,8 @@ export async function processMasterAEData(
     await new Promise((resolve) => setTimeout(resolve, 10));
 
     const finalSheet1Data: any[] = [];
-    const seenSheet1Keys = new Set();
+    const seenSheet1Keys = new Set<string>();
+    const sheet1Occurrence = createOccurrenceCounter();
     sheet1Data.forEach((sourceRow) => {
       const row = normalizeGrossPaySpecialCenter(sourceRow);
       // Sheet 1 TOTAL PAYMENT is authoritative. Only derive it from the
@@ -1196,16 +1195,19 @@ export async function processMasterAEData(
       const rowMonth = normalizeMonth(row["Tháng báo cáo"] || row["_fileMonth"] || appData.globalMonth || "03.2026");
       row["Tháng báo cáo"] = rowMonth;
       const total = calcPayment;
-      const key = `${idNum}|${fname}|${l07}|${row.Business || row.BU || ""}|${rowMonth}|${total}`;
+      const key = sheet1Occurrence(rowSheet.get(sourceRow), `${idNum}|${fname}|${l07}|${row.Business || row.BU || ""}|${rowMonth}|${total}`);
       if (!seenSheet1Keys.has(key)) {
         row.id = generateUUID();
         finalSheet1Data.push(row);
         seenSheet1Keys.add(key);
+      } else if (idNum) {
+        importNotes.add("duplicateGross", row);
       }
     });
 
     const finalBankData: any[] = [];
-    const seenBankKeys = new Set();
+    const seenBankKeys = new Set<string>();
+    const bankOccurrence = createOccurrenceCounter();
     bankData.forEach((row) => {
       const idNum = String(row["ID Number"] || "").trim();
       const fname = String(row["Full name"] || "").trim();
@@ -1213,15 +1215,20 @@ export async function processMasterAEData(
       const rowMonth = normalizeMonth(row["Tháng báo cáo"] || row["_fileMonth"] || appData.globalMonth || "03.2026");
 
       // Bỏ qua nếu Bank Account Number trống (theo yêu cầu)
-      if (!acc) return;
+      if (!acc) {
+        importNotes.add("missingAccount", row);
+        return;
+      }
 
       const total = parseMoneyToNumber(row["TOTAL PAYMENT"]);
-      const key = `${idNum}|${fname}|${acc}|${rowMonth}|${total}`;
+      const key = bankOccurrence(rowSheet.get(row), `${idNum}|${fname}|${acc}|${rowMonth}|${total}`);
       if (!seenBankKeys.has(key)) {
         row.id = generateUUID();
         row["No"] = finalBankData.length + 1;
         finalBankData.push(row);
         seenBankKeys.add(key);
+      } else {
+        importNotes.add("duplicateBank", row);
       }
     });
 
@@ -1330,7 +1337,10 @@ export async function processMasterAEData(
     // Lọc các bản ghi có số tiền thanh toán khác 0 cho Sheet 1 và KHÔNG ĐƯỢC TRỐNG ID NUMBER
     const verifiedSheet1Data = finalSheet1Data.filter(r => {
       const idNum = String(r["ID Number"] || r["id_number"] || "").trim();
-      if (!idNum) return false; // Trống ID Number tại Gross Pay thì hoàn toàn bỏ qua
+      if (!idNum) {
+        importNotes.add("missingId", r); // Trống ID Number tại Gross Pay thì hoàn toàn bỏ qua
+        return false;
+      }
       const tp = parseMoneyToNumber(r["TOTAL PAYMENT"] || 0);
       const hasAcc = r["Bank Account Number"] && String(r["Bank Account Number"]).trim() !== "";
       return tp !== 0 || hasAcc;
@@ -1384,6 +1394,7 @@ export async function processMasterAEData(
       const existing = (data.Sheet1_AE?.data || []).filter(row =>
         !grossSources.some(source => matchesMasterSource(row, source)));
       const byKey = new Map<string, Record<string, unknown>>();
+      const occurrence = createOccurrenceCounter();
       for (const row of [...existing, ...verifiedSheet1Data]) {
         if (!row) continue;
         const id = String(row["ID Number"] || "").trim().toUpperCase();
@@ -1391,7 +1402,7 @@ export async function processMasterAEData(
         const l07 = String(row.L07 || "").trim().toUpperCase();
         const month = normalizeMonth(row["Tháng báo cáo"] || row._fileMonth || data.globalMonth || "03.2026");
         const amount = Math.round(parseMoneyToNumber(row["TOTAL PAYMENT"] || 0));
-        byKey.set(`${id}|${name}|${l07}|${row.Business || row.BU || ""}|${month}|${amount}`, row);
+        byKey.set(occurrence(masterRowFile(row), `${id}|${name}|${l07}|${row.Business || row.BU || ""}|${month}|${amount}`), row);
       }
       return [...byKey.values()];
     };
@@ -1417,6 +1428,7 @@ export async function processMasterAEData(
       const existingBankData = (prev.Bank_North_AE?.data || []).filter(row =>
         !bankSources.some(source => matchesMasterSource(row, source)));
       const bankMap = new Map<string, any>();
+      const occurrence = createOccurrenceCounter();
       const getBankKey = (r: any) => {
         if (!r) return "";
         const id = String(r["ID Number"] || "").trim().toUpperCase();
@@ -1440,7 +1452,7 @@ export async function processMasterAEData(
           "Tháng báo cáo": month,
         };
         const key = getBankKey(normalizedRow);
-        if (key) bankMap.set(key, normalizedRow);
+        if (key) bankMap.set(occurrence(masterRowFile(row), key), normalizedRow);
       });
 
       const mergedBankData = Array.from(bankMap.values());
@@ -1452,7 +1464,7 @@ export async function processMasterAEData(
       const imported: AppData = {
         ...prev,
         Ae_Global_Inputs: prev.Ae_Global_Inputs.map((row) => {
-          const month = normalizePivotMonth(row.month || row.fileMonth || parseMonthFromFileName(row.name) || currentMonth);
+          const month = normalizePivotMonth(row.month || row.fileMonth || parseMonthFromFileName(row.name, currentMonth) || currentMonth);
           const winningRoster = rosterSourceByMonth.get(month);
           return {
             ...row,
@@ -1593,9 +1605,10 @@ export async function processMasterAEData(
       console.error("Error creating pivot master data:", pivotErr);
     }
 
-    toast.success(
-      `Xử lý xong: ${verifiedSheet1Data.length} Sheet1, ${finalBankData.length} Bank, ${verifiedHoldData.length} Hold.`,
-    );
+    const summary = `Xử lý xong: ${verifiedSheet1Data.length} Sheet1, ${finalBankData.length} Bank, ${verifiedHoldData.length} Hold.`;
+    const notes = importNotes.messages();
+    if (notes.length) toast.warning(summary, { description: `Cần xem lại: ${notes.join("; ")}.`, duration: 20000, closeButton: true });
+    else toast.success(summary);
     localStorage.setItem("master_ae_active_tab", "Sheet1_AE");
     window.dispatchEvent(
       new CustomEvent("master-ae-request-tab-change", {

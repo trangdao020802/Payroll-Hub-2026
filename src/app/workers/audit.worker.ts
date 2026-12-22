@@ -160,6 +160,19 @@ function isSpecificAuditDate(value: string): boolean {
   return /^\d{2}\/\d{2}\/\d{4}$/.test(value);
 }
 
+/**
+ * Date of a column headed only by a day number: the first such day on or after
+ * the start of the period. Works for a full month (01-31) and a 21-20 cycle.
+ */
+function dateOfDayNumber(day: number, from: Date): Date | null {
+  for (let offset = 0; offset < 3; offset++) {
+    const date = new Date(from.getFullYear(), from.getMonth() + offset, day);
+    // Skip a month without this day (31/11 would roll over to 01/12).
+    if (date.getDate() === day && (offset > 0 || day >= from.getDate())) return date;
+  }
+  return null;
+}
+
 export function runAuditComputation(params: any) {
   const { fileAData, rosterData, fromDate, toDate, checkTAsDataRaw, fileNameA, centerMappingParam, allowedTaRules } = params;
   const cmap: Record<string,string> = centerMappingParam || {};
@@ -253,7 +266,7 @@ export function runAuditComputation(params: any) {
         let fd: Date | null = cd;
         if (!fd && isDN && cs) {
           const dn = parseInt(cs, 10);
-          if (fDate) fd = dn >= 21 ? new Date(fDate.getFullYear(), fDate.getMonth(), dn) : (() => { const nm = new Date(fDate!); nm.setMonth(nm.getMonth()+1); return new Date(nm.getFullYear(), nm.getMonth(), dn); })();
+          if (fDate) fd = dateOfDayNumber(dn, fDate);
           else if (fbMon !== null && fbYr !== null) { if (dn >= 21) { const m2 = fbMon-1; const y2 = m2 < 0 ? fbYr-1 : fbYr; fd = new Date(y2, m2 < 0 ? 11 : m2, dn); } else fd = new Date(fbYr, fbMon, dn); } else { const now = new Date(); const cYr = now.getFullYear(); const cMo = now.getMonth(); if (dn >= 21) { const m2 = cMo-1; const y2 = m2 < 0 ? cYr-1 : cYr; fd = new Date(y2, m2 < 0 ? 11 : m2, dn); } else fd = new Date(cYr, cMo, dn); }
         }
         if (fd && !isNaN(fd.getTime())) colM.dates.push({ index: idx, dateObj: fd, isDayNum: isDN, keyStr: cs });
@@ -409,7 +422,7 @@ export function runAuditComputation(params: any) {
         let cd: Date|null = di.dateObj; let inRange = true;
         if (di.isDayNum && !cd) {
           const dn = parseInt(di.keyStr, 10);
-          if (fDate) cd = dn >= 21 ? new Date(fDate!.getFullYear(), fDate!.getMonth(), dn) : (() => { const nm = new Date(fDate!); nm.setMonth(nm.getMonth()+1); return new Date(nm.getFullYear(), nm.getMonth(), dn); })();
+          if (fDate) cd = dateOfDayNumber(dn, fDate);
           else if (fbMon !== null && fbYr !== null) { if (dn >= 21) { const m2 = fbMon-1; const y2 = m2 < 0 ? fbYr-1 : fbYr; cd = new Date(y2, m2 < 0 ? 11 : m2, dn); } else cd = new Date(fbYr, fbMon, dn); } else { const now = new Date(); const cYr = now.getFullYear(); const cMo = now.getMonth(); if (dn >= 21) { const m2 = cMo-1; const y2 = m2 < 0 ? cYr-1 : cYr; cd = new Date(y2, m2 < 0 ? 11 : m2, dn); } else cd = new Date(cYr, cMo, dn); }
         }
         if (cd) {

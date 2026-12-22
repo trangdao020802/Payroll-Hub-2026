@@ -410,6 +410,17 @@ export function isAuditInClassType(value: unknown): boolean {
   return normalized === "IN-CLASS" || normalized === "IN-CLASS ATLS";
 }
 
+const SPOKEN_HOURS = /^(\d{1,2})\s*(?:h|g|giờ)\s*([0-5]?\d)?\s*(?:p|ph|phút|m)?$/i;
+
+/** Number of hours in a duration cell: 1.5, "1,5", "1:30" or "1h30". Unreadable text is 0. */
+export function parseDurationHours(value: unknown): number {
+  const text = String(value ?? "").trim();
+  const clock = text.match(/^(\d+):(\d{1,2})/) || text.match(SPOKEN_HOURS);
+  if (clock) return Number(clock[1]) + Number(clock[2] || 0) / 60;
+  const hours = parseFloat(text.replace(",", "."));
+  return Number.isFinite(hours) ? hours : 0;
+}
+
 export function parseTimeStrToHours(timeValue: unknown): number {
   if (timeValue === null || timeValue === undefined || timeValue === "") return 0;
 
@@ -440,6 +451,10 @@ export function parseTimeStrToHours(timeValue: unknown): number {
   if (Number.isFinite(numeric) && !source.includes(":")) {
     return parseTimeStrToHours(numeric);
   }
+
+  // 9h, 11h30, 9 giờ 30
+  const spoken = source.match(SPOKEN_HOURS);
+  if (spoken && Number(spoken[1]) <= 24) return Number(spoken[1]) + Number(spoken[2] || 0) / 60;
 
   const match = source.match(/^(\d{1,2}):([0-5]?\d)(?::([0-5]?\d))?\s*(AM|PM)?$/i);
   if (!match) return 0;

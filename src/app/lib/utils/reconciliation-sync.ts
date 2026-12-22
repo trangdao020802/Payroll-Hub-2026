@@ -12,6 +12,7 @@ import { withTransactionMonthOriginal } from "./transaction-originals";
 import { grossPayTotalsByMonth } from "./gross-pay";
 import { grossPayReportTable } from "./gross-pay-snapshot";
 import { parsePayrollMonth } from "./hold-carryover";
+import { getDeductionsSourceMonth } from "./deductions-sheet-source";
 
 export interface ReconciliationTotals {
   actual: number;
@@ -111,7 +112,12 @@ export function getDeductionReportEntry(row: any, reportMonth: string): Deductio
   const type = classifyHoldOperation(row);
   const target = parseMonthPeriod(reportMonth);
   if (!type || !target) return null;
-  const occurrence = parseMonthPeriod(readFirst(row, ["Tháng phát sinh", "Trạng thái"]), target);
+  // A row just imported has no arising month yet; its sheet (Hold T11) has it.
+  // Without it an old HOLD would be deducted a second time in this month.
+  const occurrence = parseMonthPeriod(
+    readFirst(row, ["Tháng phát sinh", "Trạng thái"]) || getDeductionsSourceMonth(row?.["Sheet Source"], row?.Note, reportMonth),
+    target,
+  );
   const isDifferentMonth = Boolean(occurrence && occurrence.key !== target.key);
   const isPastMonth = Boolean(occurrence && (occurrence.year < target.year ||
     (occurrence.year === target.year && occurrence.month < target.month)));

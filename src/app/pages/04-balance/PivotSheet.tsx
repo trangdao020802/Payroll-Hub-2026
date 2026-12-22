@@ -61,6 +61,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/pop
 import { parseMoneyToNumber as parseExcelMoney } from "../../lib/utils/data-utils";
 import { toast } from "sonner";
 import { PROVINCE_COLUMN, provinceForRow } from "../../lib/utils/province";
+import { parseMonthFromFileName } from "../../lib/utils/payroll-period";
 import {
   Select,
   SelectContent,
@@ -391,32 +392,6 @@ function processNorthLogic(rawCenter: string) {
   }
 
   return { chargeToCenterMkt: "", l07, bu };
-}
-
-function parseMonthFromFileName(fileName: string, globalMonth?: string): string | null {
-  if (!fileName) return null;
-  const match = fileName.match(/\b(0?[1-9]|1[0-2])[./-](20\d{2})\b/);
-  if (match) {
-    const m = parseInt(match[1], 10);
-    const y = parseInt(match[2], 10);
-    return `${m < 10 ? "0" + m : m}.${y}`;
-  }
-  const tMatch = fileName.match(/(Th\w*|T|Month\s*)(0?[1-9]|1[0-2])\b/i);
-  if (tMatch) {
-    const m = parseInt(tMatch[2], 10);
-    const ref = globalMonth || "03.2026";
-    const refParts = ref.split(".");
-    const currentMonthNum = parseInt(refParts[0], 10) || 3;
-    const currentYearNum = parseInt(refParts[1], 10) || 2026;
-    let y = currentYearNum;
-    if (m === 11 || m === 12) {
-      y = 2025;
-    } else if (m > currentMonthNum) {
-      y = currentYearNum - 1;
-    }
-    return `${m < 10 ? "0" + m : m}.${y}`;
-  }
-  return null;
 }
 
 // ==========================================
