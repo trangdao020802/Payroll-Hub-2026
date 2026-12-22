@@ -9,9 +9,9 @@ export const DEFAULT_SALARY_SCALES: Record<string, SalaryScaleDef> = {
   S6: { ac: 53000, ad: 20000, summer: 29474, outing: 26316, summerInstructors: 150000 },
   S7: { ac: 20000, ad: 20000, summer: 29474, outing: 26316, summerInstructors: 150000 },
   "S-CORP": { ac: 85714, ad: 0, summer: 29474, outing: 26316, summerInstructors: 150000 },
-  SDN1: { ac: 32000, ad: 18000, summer: 29474, outing: 26316, summerInstructors: 150000 },
-  SDN2: { ac: 36000, ad: 18000, summer: 29474, outing: 26316, summerInstructors: 150000 },
-  SDN3: { ac: 40000, ad: 18000, summer: 29474, outing: 26316, summerInstructors: 150000 },
+  SDN1: { ac: 32000, ad: 20000, summer: 29474, outing: 26316, summerInstructors: 150000 },
+  SDN2: { ac: 36000, ad: 20000, summer: 29474, outing: 26316, summerInstructors: 150000 },
+  SDN3: { ac: 40000, ad: 20000, summer: 29474, outing: 26316, summerInstructors: 150000 },
   SDN7: { ac: 20000, ad: 20000, summer: 29474, outing: 26316, summerInstructors: 150000 },
 };
 

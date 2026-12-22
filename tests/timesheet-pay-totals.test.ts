@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { calculateTimesheet } from "../src/app/workers/timesheet.worker";
-import { TASK_COLUMNS } from "../src/app/constants/timesheet-logic";
+import { DEFAULT_SALARY_SCALES, TASK_COLUMNS } from "../src/app/constants/timesheet-logic";
 import { parseDurationHours, parseTimeStrToHours } from "../src/app/lib/utils/data-utils";
 
 const shift = (type: string, day: number, extra: Record<string, unknown> = {}) => ({
@@ -81,4 +81,14 @@ test("one unreadable end of a shift does not turn into hours from midnight", () 
   assert.equal(hours({ From: "09:00", To: "?", Duration: "1h30" }), 1.5);
   assert.equal(hours({ From: "00:00", To: "02:00" }), 2);
   assert.equal(hours({ From: "22:00", To: "00:00" }), 2);
+});
+
+test("SDN scales pay admin hours at 20,000, as the rate table shows", () => {
+  for (const scale of ["SDN1", "SDN2", "SDN3", "SDN7"]) {
+    assert.equal(DEFAULT_SALARY_SCALES[scale].ad, 20000, scale);
+    const { paid, employee, center } = calculate([shift("Meeting/ Training", 5)], {
+      salaryScaleData: [{ ID: "001099000001", "Full name": "Nguyen Van An", "Salary Scale": scale }],
+    });
+    assert.deepEqual([paid, employee.totalSalary, center.totalSalary], [40000, 40000, 40000], scale);
+  }
 });
