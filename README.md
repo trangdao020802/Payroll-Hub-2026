@@ -87,6 +87,8 @@ File MKT Local North đã tải trước bản này cần được tải lên v�
 
 Tổng lương của nhân viên và trung tâm là tổng tiền của từng dòng chi tiết, nên đơn giá sửa ở Type Rates có tác dụng ở cả hai nơi. Loại công việc không có trong bảng đơn giá được trả theo đơn giá Admin. Số giờ lấy theo From và To; nếu một trong hai ô không đọc được thì lấy cột số giờ (đọc được `1.5`, `1,5`, `1:30`, `1h30`).
 
+Đơn giá mặc định theo bảng S Code của công ty (`DEFAULT_SALARY_SCALES`). Ô trống trong bảng (S-Corp chỉ có giờ dạy; S7 và SDN7 không có Summer, Outing, Summer Instructors) hiện dấu – và tính 0đ, không lấy đơn giá của thang khác. Nếu có người làm giờ thuộc ô trống, đầu trang Timesheet hiện cảnh báo tên, thang, loại và số giờ; nhập đơn giá ở bảng Unit Rate Type là được tính.
+
 ## Bulk Payment · Tất cả tháng
 
 Nút **Tất cả tháng** trên thanh công cụ của bảng Bulk Payment hiện giao dịch của mọi tháng đã có Batch Payment trong một bảng, tháng mới nhất trước, với cột **Tháng thanh toán** ở đầu. Ô chọn bên cạnh lọc về một tháng và ghi số giao dịch và tổng tiền đang xem. Tháng đang chọn lấy đúng các dòng trên màn hình (kể cả chỉnh sửa chưa lưu); tháng khác lấy bản làm việc trên máy này, nếu không có thì lấy bản đã lưu trong kho Payroll. Tỉnh và cách tách nhiều tỉnh của mỗi tháng dùng Gross Pay và Roster MKT đã lưu của chính tháng đó; tháng chưa lưu Gross Pay thì tra Tỉnh theo dữ liệu tháng đang chọn và không tách.

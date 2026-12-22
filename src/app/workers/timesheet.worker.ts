@@ -109,11 +109,16 @@ export function calculateTimesheet(params: any, sourceCache?: TimesheetSourceCac
     
     // Academic Price (Đơn giá Giảng dạy): Tùy thuộc vào cột [Salary Scale] của nhân sự (S1-S7)
     // Các đơn giá cố định khác áp dụng chung
-    const ac = Number(def.ac) || 33000;
-    const ad = Number(def.ad) || 20000;
-    const su = Number(def.summer ?? def.su) || 29474;
-    const ou = Number(def.outing ?? def.ou) || 26316;
-    const si = Number(def.summerInstructors ?? def.si) || 150000;
+    // A stored 0 stays 0: that scale has no such rate. Only a field that is
+    // missing from an old saved scale uses the standard rate.
+    const standard = DEFAULT_SALARY_SCALES["S1"];
+    const rate = (value: unknown, missing: number) =>
+      value === undefined || value === null || value === "" || !Number.isFinite(Number(value)) ? missing : Number(value);
+    const ac = rate(def.ac, standard.ac);
+    const ad = rate(def.ad, standard.ad);
+    const su = rate(def.summer ?? def.su, standard.summer);
+    const ou = rate(def.outing ?? def.ou, standard.outing);
+    const si = rate(def.summerInstructors ?? def.si, standard.summerInstructors);
 
     return { ac, ad, su, ou, si, sCode };
   };
@@ -364,6 +369,7 @@ export function calculateTimesheet(params: any, sourceCache?: TimesheetSourceCac
       _taskField: taskField,
       _rates: rates,
       _activeRate: activeRate,
+      _missingRate: rawLoai !== "KL" && customRate === undefined && !activeRate,
       _money: money,
 
       // Backward compatibility keys
@@ -691,6 +697,10 @@ export function calculateTimesheet(params: any, sourceCache?: TimesheetSourceCac
       // Admin Hours, and adding them again would pay them twice.
       if (taskField !== "adminHours") eRow[taskField] = (eRow[taskField] || 0) + actHours;
       eRow._pay[taskField] = (eRow._pay[taskField] || 0) + money;
+      if (detailRow._missingRate && actHours > 0) {
+        const type = String(detailRow.taskType || taskField);
+        eRow._missingRates = { ...eRow._missingRates, [type]: (eRow._missingRates?.[type] || 0) + actHours };
+      }
     }
     if (detailRow.notes) eRow.noteDays.add(`${dateStr}: ${detailRow.notes}`);
 

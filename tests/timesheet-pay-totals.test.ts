@@ -3,6 +3,7 @@ import test from "node:test";
 import { calculateTimesheet } from "../src/app/workers/timesheet.worker";
 import { DEFAULT_SALARY_SCALES, TASK_COLUMNS } from "../src/app/constants/timesheet-logic";
 import { parseDurationHours, parseTimeStrToHours } from "../src/app/lib/utils/data-utils";
+import { collectMissingRates } from "../src/app/lib/utils/missing-rates";
 
 const shift = (type: string, day: number, extra: Record<string, unknown> = {}) => ({
   ID: "001099000001", "Full name": "Nguyen Van An", Date: `${String(day).padStart(2, "0")}/12/2026`, Type: type,
@@ -83,12 +84,52 @@ test("one unreadable end of a shift does not turn into hours from midnight", () 
   assert.equal(hours({ From: "22:00", To: "00:00" }), 2);
 });
 
-test("SDN scales pay admin hours at 20,000, as the rate table shows", () => {
-  for (const scale of ["SDN1", "SDN2", "SDN3", "SDN7"]) {
-    assert.equal(DEFAULT_SALARY_SCALES[scale].ad, 20000, scale);
-    const { paid, employee, center } = calculate([shift("Meeting/ Training", 5)], {
-      salaryScaleData: [{ ID: "001099000001", "Full name": "Nguyen Van An", "Salary Scale": scale }],
-    });
-    assert.deepEqual([paid, employee.totalSalary, center.totalSalary], [40000, 40000, 40000], scale);
+const onScale = (scale: string) => ({ salaryScaleData: [{ ID: "001099000001", "Full name": "Nguyen Van An", "Salary Scale": scale }] });
+
+test("default rates are the company rate table; 0 is a blank cell", () => {
+  const rates = Object.fromEntries(Object.entries(DEFAULT_SALARY_SCALES)
+    .map(([code, rate]) => [code, [rate.ac, rate.ad, rate.summer, rate.outing, rate.summerInstructors]]));
+  const seasonal = [29474, 26316, 150000];
+  assert.deepEqual(rates, {
+    S1: [33000, 20000, ...seasonal], S2: [36000, 20000, ...seasonal], S3: [40000, 20000, ...seasonal],
+    S4: [45000, 20000, ...seasonal], S5: [50000, 20000, ...seasonal], S6: [53000, 20000, ...seasonal],
+    S7: [20000, 20000, 0, 0, 0], "S-CORP": [85714, 0, 0, 0, 0],
+    SDN1: [32000, 18000, ...seasonal], SDN2: [36000, 18000, ...seasonal], SDN3: [40000, 18000, ...seasonal],
+    SDN7: [20000, 20000, 0, 0, 0],
+  });
+});
+
+test("rows and totals pay the rate of the person's scale", () => {
+  for (const [scale, type, expected] of [
+    ["SDN1", "Meeting/ Training", 36000], ["SDN7", "Meeting/ Training", 40000], ["SDN2", "In-class", 72000],
+    ["S-Corp", "In-class", 171428], ["S7", "In-class", 40000], ["S1", "Summer", 58948],
+  ] as const) {
+    const { paid, employee, center } = calculate([shift(type, 5)], onScale(scale));
+    assert.deepEqual([paid, employee.totalSalary, center.totalSalary], [expected, expected, expected], `${scale} ${type}`);
+    assert.deepEqual(collectMissingRates([employee]), [], `${scale} ${type}`);
   }
+});
+
+test("hours whose scale has no rate are paid 0 and reported, not paid at another scale's rate", () => {
+  const at = (type: string, day: number, center: string) => shift(type, day, { center });
+  const { employeeSummary, processedRosterData } = calculateTimesheet({
+    rosterData: [at("Meeting/ Training", 5, "HN0017.HNI"), at("Meeting/ Training", 6, "HN0017.HNI"), at("In-class", 7, "HN0017.HNI"), at("Meeting/ Training", 8, "BN0001.LTT")],
+    staffData: [], cacheData: [], fromDateStr: "2026-12-01", toDateStr: "2026-12-31", appData: {},
+    preferredYear: 2026, checkTAsMap: {}, classSizeMap: {}, TASK_COLUMNS, ...onScale("S-Corp"),
+  });
+  assert.equal(processedRosterData.reduce((sum: number, row: { payment: number }) => sum + row.payment, 0), 171428);
+  assert.deepEqual(employeeSummary.map((row: { center: string; totalHours: number; totalSalary: number }) => [row.center, row.totalHours, row.totalSalary]),
+    [["HN0017.HNI", 6, 171428], ["BN0001.LTT", 2, 0]]);
+  assert.deepEqual(collectMissingRates(employeeSummary), [
+    { employeeId: "001099000001", fullName: "Nguyen Van An", scale: "S-CORP", type: "Meeting/ Training", hours: 6 },
+  ]);
+  assert.equal(collectMissingRates([calculate([shift("Summer", 5)], onScale("S7")).employee])[0].type, "Summer");
+});
+
+test("a rate set in Type Rates pays hours that had none", () => {
+  const extra = { ...onScale("S-Corp"), customSalaryRates: { "S-CORP": { ac: 85714, ad: 25000, summer: 0, outing: 0, summerInstructors: 0 } } };
+  const { employee } = calculate([shift("Meeting/ Training", 5)], extra);
+  assert.equal(employee.totalSalary, 50000);
+  assert.deepEqual(collectMissingRates([employee]), []);
+  assert.equal(calculate([shift("Summer", 5)], { ...onScale("S7"), customTypeRates: { summer: 30000 } }).employee.totalSalary, 60000);
 });

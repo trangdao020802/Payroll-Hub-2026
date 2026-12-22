@@ -53,6 +53,7 @@ import { EmployeeTable } from "./tables/EmployeeTable";
 import { CenterTable } from "./tables/CenterTable";
 import { MktLocalNorthPivotTable } from "./tables/MktLocalNorthPivotTable";
 import { TypeRatesTable } from "./tables/TypeRatesTable";
+import { MissingRateNotice } from "./components/MissingRateNotice";
 import TimesheetSummaryPage from "./TimesheetSummary";
 import { useNavigate } from "react-router";
 import { supabase, isSupabaseConfigured } from "@/lib/supabaseClient";
@@ -2401,6 +2402,10 @@ export function TimesheetHub() {
                             </button>
                           </div>
                         </div>
+                      )}
+
+                      {!isCalculating && !calculationError && (
+                        <MissingRateNotice employeeSummary={employeeSummary} onOpenRates={() => setActiveTab("type_rates")} />
                       )}
 
                       {/* Sync/Load Indicator */}

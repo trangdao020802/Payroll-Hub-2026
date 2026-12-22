@@ -903,7 +903,7 @@ export function TypeRatesTable({ showSidebar = true, onToggleSidebar }: TypeRate
                               title={`Click to edit unit rate for ${scale.code} - ${col.label}`}
                             >
                               <span className="tabular-nums font-normal text-[11.5px]">
-                                {rate.toLocaleString("vi-VN")}
+                                {rate || isCustom ? rate.toLocaleString("vi-VN") : "–"}
                               </span>
                               <Edit2 className="w-2.5 h-2.5 text-muted-foreground opacity-0 group-hover/cell:opacity-100 transition-opacity" />
                             </div>
@@ -972,7 +972,7 @@ export function TypeRatesTable({ showSidebar = true, onToggleSidebar }: TypeRate
                               title={`Click to edit unit rate for ${scale.code} - ${col.label}`}
                             >
                               <span className="tabular-nums font-normal text-[11.5px]">
-                                {rate.toLocaleString("vi-VN")}
+                                {rate || isCustom ? rate.toLocaleString("vi-VN") : "–"}
                               </span>
                               <Edit2 className="w-2.5 h-2.5 text-muted-foreground opacity-0 group-hover/cell:opacity-100 transition-opacity" />
                             </div>

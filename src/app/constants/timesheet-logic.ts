@@ -1,5 +1,6 @@
 import { SalaryScaleDef } from "../types";
 
+/** Company rate table (VND per hour). 0 means the table leaves that rate blank. */
 export const DEFAULT_SALARY_SCALES: Record<string, SalaryScaleDef> = {
   S1: { ac: 33000, ad: 20000, summer: 29474, outing: 26316, summerInstructors: 150000 },
   S2: { ac: 36000, ad: 20000, summer: 29474, outing: 26316, summerInstructors: 150000 },
@@ -7,12 +8,12 @@ export const DEFAULT_SALARY_SCALES: Record<string, SalaryScaleDef> = {
   S4: { ac: 45000, ad: 20000, summer: 29474, outing: 26316, summerInstructors: 150000 },
   S5: { ac: 50000, ad: 20000, summer: 29474, outing: 26316, summerInstructors: 150000 },
   S6: { ac: 53000, ad: 20000, summer: 29474, outing: 26316, summerInstructors: 150000 },
-  S7: { ac: 20000, ad: 20000, summer: 29474, outing: 26316, summerInstructors: 150000 },
-  "S-CORP": { ac: 85714, ad: 0, summer: 29474, outing: 26316, summerInstructors: 150000 },
-  SDN1: { ac: 32000, ad: 20000, summer: 29474, outing: 26316, summerInstructors: 150000 },
-  SDN2: { ac: 36000, ad: 20000, summer: 29474, outing: 26316, summerInstructors: 150000 },
-  SDN3: { ac: 40000, ad: 20000, summer: 29474, outing: 26316, summerInstructors: 150000 },
-  SDN7: { ac: 20000, ad: 20000, summer: 29474, outing: 26316, summerInstructors: 150000 },
+  S7: { ac: 20000, ad: 20000, summer: 0, outing: 0, summerInstructors: 0 },
+  "S-CORP": { ac: 85714, ad: 0, summer: 0, outing: 0, summerInstructors: 0 },
+  SDN1: { ac: 32000, ad: 18000, summer: 29474, outing: 26316, summerInstructors: 150000 },
+  SDN2: { ac: 36000, ad: 18000, summer: 29474, outing: 26316, summerInstructors: 150000 },
+  SDN3: { ac: 40000, ad: 18000, summer: 29474, outing: 26316, summerInstructors: 150000 },
+  SDN7: { ac: 20000, ad: 20000, summer: 0, outing: 0, summerInstructors: 0 },
 };
 
 export const TASK_COLUMNS: Record<string, string> = {
