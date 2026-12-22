@@ -1,10 +1,10 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { sourceRowIndex } from '../lib/utils/table-originals';
+import { removeSourceRows, sourceRowIndex } from '../lib/utils/table-originals';
 import { useState, useCallback } from "react";
 import { useAppData } from "../lib/contexts/AppDataContext";
 import { toast } from "sonner";
 import { resolveMultiOrSingleAE, resolveMktAndCenterL07 } from "../lib/utils/center-utils";
-import { PROVINCE_COLUMN } from "../lib/utils/province";
+import { PROVINCE_COLUMN, editRowProvince } from "../lib/utils/province";
 import { formatIdNumber, parseMoneyToNumber, removeVietnameseTones } from "../lib/utils/data-utils";
 import { clearMasterTableData } from "../lib/utils/data-clear-scopes";
 
@@ -94,7 +94,7 @@ export function useMasterAELogic(initialTab?: MasterAETab) {
       columnKey: string,
       value: string | number | null,
     ) => {
-      if (tab === "BulkPayment" || columnKey === PROVINCE_COLUMN) return;
+      if (tab === "BulkPayment") return;
       if (
         tab === "Hold_AE" &&
         ["Tháng báo cáo"].includes(
@@ -124,7 +124,10 @@ export function useMasterAELogic(initialTab?: MasterAETab) {
           finalValue = cleanFullName(value);
         }
 
-        const updatedRow = { ...data[rowIndex], [columnKey]: finalValue };
+        const updatedRow = columnKey === PROVINCE_COLUMN
+          ? editRowProvince(data[rowIndex], value, row[PROVINCE_COLUMN])
+          : { ...data[rowIndex], [columnKey]: finalValue };
+        if (updatedRow === data[rowIndex]) return prev;
         if (tab === "Sheet1_AE" && columnKey === "ID Number" && String(finalValue || "").trim()) updatedRow._isNew = false;
         if (tab === "Hold_AE" && (columnKey === "Nghiệp vụ" || columnKey === "Tháng phát sinh" || columnKey === "Trạng thái")) {
           const valUpper = String(updatedRow[columnKey] || "").toUpperCase();
@@ -182,17 +185,8 @@ export function useMasterAELogic(initialTab?: MasterAETab) {
         const targetTab = prev[tabDataKey];
         if (!targetTab || !("data" in targetTab)) return prev;
 
-        const data = [...targetTab.data].filter(r => {
-          return r && !rowsToDelete.some(rowToDelete => 
-            rowToDelete &&
-            ((rowToDelete._originalIndex !== undefined && targetTab.data.indexOf(r) === rowToDelete._originalIndex) ||
-              (r.id && rowToDelete.id && r.id === rowToDelete.id) ||
-              r === rowToDelete ||
-              (r["ID Number"] === rowToDelete["ID Number"] &&
-               r["TOTAL PAYMENT"] === rowToDelete["TOTAL PAYMENT"]))
-          );
-        });
-
+        const data = removeSourceRows(targetTab.data, rowsToDelete);
+        if (data === targetTab.data) return prev;
         return {
           ...prev,
           [tabDataKey]: { ...targetTab, data },

@@ -35,6 +35,22 @@ export function hasRequiredDeductionsFields(row: unknown): boolean {
 }
 
 /**
+ * A row added in the table whose employee and allocation are not filled in yet.
+ * It is kept and shown so it can be completed, but no balance counts it.
+ */
+export function isDraftDeductionsRow(row: unknown): boolean {
+  return Boolean((row as DeductionsRow | null)?._isNew) && !hasRequiredDeductionsFields(row);
+}
+
+/** After an edit: a completed new row is a normal row from then on. */
+export function settleDraftDeductionsRow<T extends DeductionsRow>(row: T): T {
+  if (!row._isNew || !hasRequiredDeductionsFields(row)) return row;
+  const settled = { ...row };
+  delete settled._isNew;
+  return settled;
+}
+
+/**
  * Removes non-transaction rows while retaining the index of every accepted
  * row in the unfiltered storage collection. Deductions edit/delete actions
  * use this index to update the canonical row, so it must not be recalculated

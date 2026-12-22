@@ -41,6 +41,7 @@ export function clearMasterPageData(previous: AppData): AppData {
     CustomReport: emptyTable(previous.CustomReport),
     Master_Roster: [],
     PivotMasterClearedMonths: [],
+    PivotProvinceOverrides: {},
     Master_RosterFileName: "",
     updatedAt: new Date().toISOString(),
   };
@@ -115,6 +116,7 @@ export function createClearedWebData(previous: AppData): AppData {
     Timesheet_RosterEditHistory: [],
     Master_Roster: [],
     PivotMasterClearedMonths: [],
+    PivotProvinceOverrides: {},
     Master_RosterFileName: "",
     Q_Staff: [],
     Q_Salary_Scale: [],

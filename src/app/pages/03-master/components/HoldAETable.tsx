@@ -8,7 +8,7 @@ import React, { useMemo, useCallback, forwardRef } from "react";
 import { useAppData } from "../../../lib/contexts/AppDataContext";
 import { DataTable } from "../../../components/DataTable";
 import { OPERATION_KEY_SHORTCUTS } from "../../../constants/operation-shortcuts";
-import { Trash2, Settings, Download, RefreshCw, Search, X, ArrowLeft, ChevronDown, Save, AlertTriangle, Lock, Zap } from "lucide-react";
+import { Trash2, Settings, Download, RefreshCw, Search, X, ArrowLeft, ChevronDown, Save, AlertTriangle, Lock, Zap, Plus } from "lucide-react";
 import {
   TableInitialMark,
   TableTitleRemainder,
@@ -61,7 +61,9 @@ import {
   sortMissingDeductionsSourceNotesFirst,
 } from "../../../lib/utils/deductions-sheet-source";
 import { TransactionReferenceCell } from "../../../components/TransactionReferenceCell";
-import { PROVINCE_COLUMN, insertProvinceColumn, withProvince } from "../../../lib/utils/province";
+import { PROVINCE_CLEAR_NOTE, PROVINCE_COLUMN, PROVINCE_NAMES, editRowProvince, insertProvinceColumn, withProvince } from "../../../lib/utils/province";
+import { isDraftDeductionsRow, settleDraftDeductionsRow } from "../../../lib/utils/deductions-row-validation";
+import { insertDeductionsDrafts } from "../../../lib/utils/deductions-view";
 import { createMktRosterProvinceResolver } from "../../../lib/utils/pivot-utils";
 import {
   applyBulkReconciliationReferenceSync,
@@ -89,7 +91,7 @@ function cleanFullName(val: unknown): string {
 interface HoldAETableProps {
   searchTerm: string;
   onSearchTermChange?: (term: string) => void;
-  onAddRow?: (idx?: number) => void;
+  onAddRow?: (idx?: number, row?: Record<string, unknown>) => void;
   cameFromBulkPayment?: boolean;
   onBackToBulkPayment?: () => void;
   onOpenTransactionReference?: (
@@ -235,16 +237,26 @@ export const HoldAETable = forwardRef<any, HoldAETableProps>(
       };
     }, [appData.Hold_AE, appData.globalMonth, parseToMonthIndex, projectDisplayRow, prioritizeRows, holdTransactions, currentHoldSnapshot]);
 
-    // Province is display-only: saved snapshots and carryover use sourceDisplayData.
-    // Edits and deletes still resolve the source row by index/identity.
+    // New rows stay out of sourceDisplayData, so saving Hold and every balance
+    // ignore them until the employee and allocation are filled in.
+    const draftRows = useMemo(() => {
+      if (isCurrentMonthLocked) return [];
+      const currentLimit = parseToMonthIndex(appData.globalMonth || "03.2026");
+      return (appData.Hold_AE?.draftRows || [])
+        .filter((row) => parseToMonthIndex(row["Tháng báo cáo"]) === currentLimit)
+        .map(projectDisplayRow);
+    }, [appData.Hold_AE?.draftRows, appData.globalMonth, isCurrentMonthLocked, parseToMonthIndex, projectDisplayRow]);
+
+    // The province shown here is resolved per view: saved snapshots and carryover use
+    // sourceDisplayData. Edits and deletes still resolve the source row by index/identity.
     const mktRosterProvince = useMemo(
       () => createMktRosterProvinceResolver(appData.Master_Roster || [], appData.globalMonth || "03.2026"),
       [appData.Master_Roster, appData.globalMonth],
     );
     const filteredData = useMemo(() => ({
       ...sourceDisplayData,
-      data: sourceDisplayData.data.map(row => withProvince(row, mktRosterProvince)),
-    }), [mktRosterProvince, sourceDisplayData]);
+      data: insertDeductionsDrafts(sourceDisplayData.data, draftRows).map(row => withProvince(row, mktRosterProvince)),
+    }), [draftRows, mktRosterProvince, sourceDisplayData]);
 
     const [tableSummaryState, setTableSummaryState] = React.useState<{
       source: any[] | null;
@@ -270,7 +282,7 @@ export const HoldAETable = forwardRef<any, HoldAETableProps>(
     const holdAETotalSum = useMemo(() => {
       if (!currentSummaryRows) return 0;
       return currentSummaryRows.reduce((sum: number, row: any) => {
-        if (!row || row._isTotalRow || row._isPastMonthHoldOrCancel) {
+        if (!row || row._isTotalRow || row._isPastMonthHoldOrCancel || isDraftDeductionsRow(row)) {
           return sum;
         }
         return sum + getHoldRowAmount(row);
@@ -286,7 +298,7 @@ export const HoldAETable = forwardRef<any, HoldAETableProps>(
           );
           return;
         }
-        if (["Tháng báo cáo", PROVINCE_COLUMN].includes(columnKey)) {
+        if (columnKey === "Tháng báo cáo") {
           return;
         }
 
@@ -328,7 +340,10 @@ export const HoldAETable = forwardRef<any, HoldAETableProps>(
             finalValue = cleanFullName(value);
           }
 
-          const updatedRow = { ...data[rowIndex], [columnKey]: finalValue };
+          const updatedRow: Record<string, any> = columnKey === PROVINCE_COLUMN
+            ? editRowProvince(data[rowIndex], value, row[PROVINCE_COLUMN])
+            : settleDraftDeductionsRow({ ...data[rowIndex], [columnKey]: finalValue });
+          if (updatedRow === data[rowIndex]) return prev;
 
           // Automatically offset the TOTAL PAYMENT sign based on Trạng thái or Nghiệp vụ
           if (columnKey === "Trạng thái" || columnKey === "Nghiệp vụ") {
@@ -427,54 +442,22 @@ export const HoldAETable = forwardRef<any, HoldAETableProps>(
       [currentReportMonth, isCurrentMonthLocked, updateAppData],
     );
 
-    const handleDeleteSelection = useCallback(
-      (range: { startR: number; endR: number; startC?: number; endC?: number }) => {
-        if (isCurrentMonthLocked) {
-          toast.warning(
-            `Hold ${currentReportMonth} đã được lưu và không thể xóa vùng dữ liệu.`,
-          );
-          return;
-        }
-        const currentRef = ref as any;
-        let rowsToDelete: any[] = [];
-        
-        if (currentRef?.current?.getFilteredAndSortedData) {
-          const allRenderedData = currentRef.current.getFilteredAndSortedData();
-          const minR = Math.min(range.startR, range.endR);
-          const maxR = Math.max(range.startR, range.endR);
-          rowsToDelete = allRenderedData.slice(minR, maxR + 1);
-        } else {
-          // Fallback if ref is not available
-          const minR = Math.min(range.startR, range.endR);
-          const maxR = Math.max(range.startR, range.endR);
-          rowsToDelete = filteredData.data.slice(minR, maxR + 1);
-        }
-
-        if (rowsToDelete.length === 0) return;
-
+    const handleDeleteRows = useCallback(
+      (rowsToDelete: any[]) => {
         updateAppData((prev: any) => {
           const targetTab = prev.Hold_AE;
           if (!targetTab || !targetTab.data) return prev;
 
-          const deletion = removeSelectedHoldSourceRows(
-            targetTab.data,
-            rowsToDelete,
-          );
+          const deletion = removeSelectedHoldSourceRows(targetTab.data, rowsToDelete);
           if (deletion.removedCount === 0) return prev;
-
           return {
             ...prev,
             Hold_AE: { ...targetTab, data: deletion.rows },
           };
         });
-        
-        if (currentRef?.current?.clearSelection) {
-          currentRef.current.clearSelection();
-        }
-        
         toast.success(`Đã xóa ${rowsToDelete.length} dòng`);
       },
-      [currentReportMonth, filteredData.data, isCurrentMonthLocked, updateAppData, ref],
+      [updateAppData],
     );
 
     const dataColumnKeys = JSON.stringify(
@@ -616,7 +599,6 @@ export const HoldAETable = forwardRef<any, HoldAETableProps>(
           if (isLabel) type = "label";
 
           const isReadOnly = [
-            PROVINCE_COLUMN,
             "Tháng báo cáo",
             "Nghiệp vụ",
             "Trạng thái",
@@ -729,6 +711,7 @@ export const HoldAETable = forwardRef<any, HoldAETableProps>(
             sortable: header !== "Nghiệp vụ",
             filterable: true,
             readOnly: isReadOnly,
+            ...(header === PROVINCE_COLUMN && { suggestions: PROVINCE_NAMES, clearNote: PROVINCE_CLEAR_NOTE }),
             render: renderOption,
             width: header === "Nghiệp vụ" ? 160 : undefined,
             showGrandTotal:
@@ -1046,6 +1029,16 @@ export const HoldAETable = forwardRef<any, HoldAETableProps>(
                   </span>
                 </DropdownMenuItem>
 
+                {!isCurrentMonthLocked && onAddRow && (
+                  <DropdownMenuItem
+                    onClick={() => onAddRow()}
+                    className="flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer hover:bg-slate-50 transition-colors"
+                  >
+                    <Plus className="w-4 h-4 text-primary shrink-0" />
+                    <span className="text-xs font-bold text-slate-700 truncate flex-1">Thêm dòng mới</span>
+                  </DropdownMenuItem>
+                )}
+
                 <DropdownMenuItem
                   onClick={handleRefresh}
                   className="flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer hover:bg-slate-50 transition-colors"
@@ -1110,6 +1103,12 @@ export const HoldAETable = forwardRef<any, HoldAETableProps>(
           </p>
         )}
 
+        {draftRows.length > 0 && (
+          <p role="status" className="shrink-0 border-b border-border bg-muted/50 px-4 py-2 text-xs text-foreground">
+            {draftRows.length} dòng mới chưa đủ ID Number, Full name, BU và L07 nên chưa được tính vào tổng, Reconciliation và Bulk Payment.
+          </p>
+        )}
+
           <DataTable
             className="flex-1 !overflow-visible"
             hideColumnVisibilityToggle={false}
@@ -1124,7 +1123,8 @@ export const HoldAETable = forwardRef<any, HoldAETableProps>(
             onFilteredDataChange={handleFilteredTableDataChange}
             onCellChange={isCurrentMonthLocked ? undefined : handleCellChange}
             onDeleteRow={isCurrentMonthLocked ? undefined : handleDeleteRow}
-            onDeleteSelection={isCurrentMonthLocked ? undefined : handleDeleteSelection}
+            onDeleteRows={isCurrentMonthLocked ? undefined : handleDeleteRows}
+            readOnlyReason={isCurrentMonthLocked ? `Hold ${currentReportMonth} đã lưu và đang khóa. Bấm Delete Saved Hold để mở khóa rồi sửa.` : undefined}
             onAddRow={isCurrentMonthLocked ? undefined : onAddRow}
             isEditable={!isCurrentMonthLocked}
             showRowNumber={true}
@@ -1187,6 +1187,8 @@ export const HoldAETable = forwardRef<any, HoldAETableProps>(
           footerClassName="bg-card text-foreground border-t border-border font-bold"
           totalCalculationOverride={(row: any, colKey: string) => {
             if (colKey === "TOTAL PAYMENT" && row._isPastMonthHoldOrCancel) return 0;
+            // New, incomplete rows are left out here like in the total above the table.
+            if (isDraftDeductionsRow(row)) return 0;
             return null;
           }}
           headerClassName="bg-slate-100 text-accent border-[#E2E8F0] font-bold"

@@ -10,6 +10,7 @@ import { parseMoneyToNumber } from "./data-utils";
 import { grossPayRowAmount, grossPayRowVisible, grossPayTableMonth, normalizeGrossPayBusiness } from "./gross-pay";
 import { isMktLocalPool, mktEmployeeId, mktRosterAmount } from "./master-mkt-roster";
 import {
+  normalizeProvinceName,
   provinceForBusiness,
   provinceForL07,
   provinceForRosterRow,
@@ -179,6 +180,29 @@ const clonePivotGroupedData = (data: PivotGroupedData = {}): PivotGroupedData =>
 export function normalizePivotMonth(value: unknown): string {
   const month = String(value || "").trim();
   return parsePayrollMonth(month.replace(/(\d)\s+((?:19|20)\d{2})$/, "$1.$2"))?.dot || month;
+}
+
+type PivotRowKey = { bu: string; l07: string; month: string };
+const pivotProvinceKey = ({ bu, l07, month }: PivotRowKey) => [normalizePivotMonth(month), bu, l07].join("|");
+
+/** Province of a Pivot Master row: the one typed in the table, else from its L07 or BU. */
+export function pivotRowProvince(row: PivotRowKey, typed: Record<string, string> = {}): string {
+  return typed[pivotProvinceKey(row)] || provinceForRow({ L07: row.l07, Business: row.bu });
+}
+
+/** Keep a province typed in Pivot Master. A cleared cell goes back to the automatic province. */
+export function editPivotProvince(typed: Record<string, string> = {}, row: PivotRowKey, value: string): Record<string, string> {
+  const next = { ...typed };
+  const province = normalizeProvinceName(value);
+  if (province && province !== pivotRowProvince(row)) next[pivotProvinceKey(row)] = province;
+  else delete next[pivotProvinceKey(row)];
+  return next;
+}
+
+/** Typed provinces without those of the given months. */
+export function omitPivotProvinces(typed: Record<string, string> = {}, months: readonly string[]): Record<string, string> {
+  const omitted = new Set(months.map(normalizePivotMonth));
+  return Object.fromEntries(Object.entries(typed).filter(([key]) => !omitted.has(key.split("|")[0])));
 }
 
 export function omitPivotMonths(data: PivotGroupedData, months: readonly string[]): PivotGroupedData {

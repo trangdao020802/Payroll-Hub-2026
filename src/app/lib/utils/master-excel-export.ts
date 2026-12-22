@@ -31,7 +31,7 @@ import {
   prepareTransactionBankExportRows,
   type WorkbookExportDefinition,
 } from "./excel-export";
-import { buildPivotFromAppData, createMktRosterProvinceResolver, getPivotDataMonths, getPivotRowTotal, getPivotSourceLabels, omitPivotMonths, readPivotMktTypeCache, refreshPivotRosterCache } from "./pivot-utils";
+import { buildPivotFromAppData, createMktRosterProvinceResolver, getPivotDataMonths, getPivotRowTotal, getPivotSourceLabels, omitPivotMonths, pivotRowProvince, readPivotMktTypeCache, refreshPivotRosterCache } from "./pivot-utils";
 import { grossPayRowAmount, grossPayRowVisible, grossPayTableMonth } from "./gross-pay";
 import {
   canonicalTransactionHeaders,
@@ -413,6 +413,7 @@ const buildPivotRows = (
   rosterRows: DataRow[],
   reportingMonth: string,
   clearedMonths: readonly string[],
+  typedProvinces?: Record<string, string>,
 ) => {
   const savedRoster = refreshPivotRosterCache(readPivotMktTypeCache(), rosterRows, reportingMonth);
   const result = buildPivotFromAppData(
@@ -452,7 +453,7 @@ const buildPivotRows = (
                   sourceLabels.length > 0
                     ? `${l07} — ${sourceLabels.join(" / ")}`
                     : l07,
-                [PROVINCE_COLUMN]: provinceForRow({ L07: l07, Business: business }),
+                [PROVINCE_COLUMN]: pivotRowProvince({ bu: business, l07, month }, typedProvinces),
                 Month: month,
               };
               const total = getPivotRowTotal(bucket);
@@ -557,6 +558,7 @@ export function createMasterExportDefinition(
     appData.Master_Roster || [],
     reportingMonth,
     appData.PivotMasterClearedMonths || [],
+    appData.PivotProvinceOverrides,
   );
 
   const dateStamp = new Date().toISOString().slice(0, 10);

@@ -1,7 +1,7 @@
 import { parseMoneyToNumber } from "./data-utils";
 import { resolveL07BuFromAeCode } from "./center-utils";
 import { inferArisingYear } from "./payroll-period";
-import { hasRequiredDeductionsFields, type DeductionsRow, type IndexedDeductionsRow } from "./deductions-row-validation";
+import { hasRequiredDeductionsFields, isDraftDeductionsRow, type DeductionsRow, type IndexedDeductionsRow } from "./deductions-row-validation";
 import { getDeductionsSourceMonth, resolveDeductionsSheetSource } from "./deductions-sheet-source";
 
 function deriveDeductionsRow(row: DeductionsRow, sourceIndex: number, reportMonth: string): IndexedDeductionsRow {
@@ -153,6 +153,24 @@ export function createDeductionsRowProjector(reportMonth: string) {
     });
     return rows;
   };
+}
+
+/** New rows that are not complete yet, with their place in the stored table. */
+export function projectDeductionsDrafts(sourceRows: readonly unknown[], reportMonth: string): IndexedDeductionsRow[] {
+  return sourceRows.flatMap((row, index) =>
+    isDraftDeductionsRow(row) ? [deriveDeductionsRow(row as DeductionsRow, index, reportMonth)] : []);
+}
+
+/** Show each new row under the row it was added below, whatever order the table uses. */
+export function insertDeductionsDrafts<T extends DeductionsRow>(rows: readonly T[], drafts: readonly T[]): T[] {
+  const result = [...rows];
+  let top = 0;
+  for (const draft of drafts) {
+    const above = result.findIndex(row => row._originalIndex === Number(draft._originalIndex) - 1);
+    if (above >= 0) result.splice(above + 1, 0, draft);
+    else result.splice(top++, 0, draft);
+  }
+  return result;
 }
 
 export function getDeductionsHeaders(headers: string[]): string[] {

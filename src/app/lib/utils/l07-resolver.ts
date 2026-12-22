@@ -22,6 +22,8 @@ export interface ResolveL07Input {
   empId: string;
   staffLookup: Map<string, any>;
   normCenterCache?: Map<string, string>;
+  /** The Type was edited in the table, so a blank one stays blank. */
+  typeEdited?: boolean;
 }
 
 export interface ResolveL07Result {
@@ -69,6 +71,7 @@ export function resolveL07Logic(
     empId,
     staffLookup,
     normCenterCache,
+    typeEdited,
   } = input;
 
   const fileUpperName = String(sourceFile).toUpperCase();
@@ -182,7 +185,7 @@ export function resolveL07Logic(
   const effectiveClass = (correctedClass || "").toLowerCase().trim();
 
   // If Type is missing but Class has value, swap them
-  if (!effectiveType && effectiveClass) {
+  if (!effectiveType && effectiveClass && !typeEdited) {
     correctedType = correctedClass;
     correctedClass = "";
     effectiveType = correctedType.toLowerCase().trim();

@@ -88,6 +88,7 @@ test("Master import and hydration both enforce complete Deductions rows", () => 
   );
   assert.match(
     contextSource,
-    /saved\.Hold_AE\.data\.filter\(hasRequiredDeductionsFields\)/,
+    // Rows still being filled in by hand are kept; imported subtotal rows are not.
+    /saved\.Hold_AE\.data\.filter\(\(row: unknown\) => hasRequiredDeductionsFields\(row\) \|\| isDraftDeductionsRow\(row\)\)/,
   );
 });

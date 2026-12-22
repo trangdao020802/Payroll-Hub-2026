@@ -1,4 +1,6 @@
 import { useTableCellEditor } from "../../hooks/useTableCellEditor";
+import { TableContextMenu } from "../../components/shared/TableContextMenu";
+import { copyText } from "../../lib/utils/clipboard";
 import { registerTableExport } from "../../lib/utils/table-excel";
 /* eslint-disable @typescript-eslint/no-explicit-any, react-hooks/exhaustive-deps, @typescript-eslint/no-unused-vars, react-hooks/incompatible-library */
 import React, {
@@ -769,13 +771,6 @@ export const DataTable = React.forwardRef<DataTableRef, DataTableProps>(
     }, [columns]);
 
     const [internalSearchTerm, setInternalSearchTerm] = useState("");
-    const [deleteConfirmState, setDeleteConfirmState] = useState<{
-      isOpen: boolean;
-      title: string;
-      description: string;
-      confirmText?: string;
-      onConfirm: () => void;
-    } | null>(null);
     const [supabaseData, setSupabaseData] = useState<any[]>([]);
     const [isLoadingSupabase, setIsLoadingSupabase] = useState(false);
 
@@ -2122,12 +2117,6 @@ export const DataTable = React.forwardRef<DataTableRef, DataTableProps>(
 
     const closeContextMenu = () => setContextMenu(null);
 
-    useEffect(() => {
-      const handleGlobalClick = () => closeContextMenu();
-      window.addEventListener("click", handleGlobalClick);
-      return () => window.removeEventListener("click", handleGlobalClick);
-    }, []);
-
     const handleHeaderMouseDown = (e: React.MouseEvent, cIdx: number) => {
       if (e.button !== 0) return;
       if (filteredAndSortedData.length === 0) return;
@@ -2152,93 +2141,48 @@ export const DataTable = React.forwardRef<DataTableRef, DataTableProps>(
       }
     };
 
+    const copyCellValue = (row: any, col: Column): string => {
+      const val = row?.[col.key];
+      if (val === null || val === undefined) return "";
+      if (val instanceof Date) {
+        return isNaN(val.getTime()) ? "" : val.toLocaleDateString("vi-VN", {
+          day: "2-digit",
+          month: "2-digit",
+          year: "numeric",
+        });
+      }
+      if (col.type === "currency" || col.type === "money" || col.type === "number") {
+        const num = parseMoneyToNumber(val);
+        return isNaN(num) ? "" : String(num);
+      }
+      return String(val);
+    };
+
+    const copyToClipboard = async (text: string, copied: string) => {
+      if (await copyText(text)) toast.success(copied);
+      else toast.error("Trình duyệt chặn sao chép. Hãy cho phép quyền Clipboard rồi thử lại.");
+    };
+
     const copyColumn = (cIdx: number) => {
       const col = visibleColumns[cIdx];
-      const values = filteredAndSortedData.map((row) => {
-        const val = row[col.key];
-        if (val === null || val === undefined) return "";
-        if (col.type === "currency" || col.type === "money" || col.type === "number") {
-          const num = parseMoneyToNumber(val);
-          return isNaN(num) ? "" : String(num);
-        }
-        return formatValue(val, col.type);
-      });
-      try {
-        navigator.clipboard.writeText(values.join("\n"));
-      } catch (err) {
-        console.error("Failed to copy!", err);
-        toast.error(
-          "Không thể sao chép vào clipboard. Vui lòng kiểm tra quyền truy cập.",
-        );
-      }
+      void copyToClipboard(
+        filteredAndSortedData.map((row) => copyCellValue(row, col)).join("\n"),
+        `Đã sao chép cột “${col.label}”`,
+      );
     };
 
     const copySelection = () => {
-      const getCellValueAsString = (row: any, col: any) => {
-        if (!row || !col) return "";
-        const val = row[col.key];
-        if (val === null || val === undefined) return "";
-        if (val instanceof Date) {
-          return isNaN(val.getTime()) ? "" : val.toLocaleDateString("vi-VN", {
-            day: "2-digit",
-            month: "2-digit",
-            year: "numeric",
-          });
-        }
-        if (col.type === "label") {
-          return String(val);
-        }
-        if (col.type === "currency" || col.type === "money" || col.type === "number") {
-          const num = parseMoneyToNumber(val);
-          return isNaN(num) ? "" : String(num);
-        }
-        return String(val);
-      };
-
-      if (selectionRange) {
-        const { startR, endR, startC, endC } = selectionRange;
-        const minR = Math.min(startR, endR);
-        const maxR = Math.max(startR, endR);
-        const minC = Math.min(startC, endC);
-        const maxC = Math.max(startC, endC);
-
-        try {
-          if (minR === maxR && minC === maxC) {
-            const row = filteredAndSortedData[minR];
-            const col = visibleColumns[minC];
-            const valStr = getCellValueAsString(row, col);
-            navigator.clipboard.writeText(valStr);
-          } else {
-            const rows = [];
-            for (let i = minR; i <= maxR; i++) {
-              const rowVals = [];
-              for (let j = minC; j <= maxC; j++) {
-                const col = visibleColumns[j];
-                rowVals.push(getCellValueAsString(filteredAndSortedData[i], col));
-              }
-              rows.push(rowVals.join("\t"));
-            }
-            navigator.clipboard.writeText(rows.join("\n"));
-          }
-        } catch (err) {
-          console.error("Failed to copy!", err);
-          toast.error(
-            "Không thể sao chép vào clipboard. Vui lòng kiểm tra quyền truy cập.",
-          );
-        }
-      } else if (activeCell) {
-        try {
-          const row = filteredAndSortedData[activeCell.r];
-          const col = visibleColumns[activeCell.c];
-          const valStr = getCellValueAsString(row, col);
-          navigator.clipboard.writeText(valStr);
-        } catch (err) {
-          console.error("Failed to copy!", err);
-          toast.error(
-            "Không thể sao chép vào clipboard. Vui lòng kiểm tra quyền truy cập.",
-          );
-        }
-      }
+      const from = selectionRange ?? (activeCell && { startR: activeCell.r, endR: activeCell.r, startC: activeCell.c, endC: activeCell.c });
+      if (!from) return;
+      const minR = Math.min(from.startR, from.endR);
+      const maxR = Math.max(from.startR, from.endR);
+      const cols = visibleColumns.slice(Math.min(from.startC, from.endC), Math.max(from.startC, from.endC) + 1);
+      void copyToClipboard(
+        filteredAndSortedData.slice(minR, maxR + 1)
+          .map((row) => cols.map((col) => copyCellValue(row, col)).join("\t"))
+          .join("\n"),
+        minR === maxR && cols.length === 1 ? "Đã sao chép ô" : `Đã sao chép ${(maxR - minR + 1) * cols.length} ô`,
+      );
     };
 
     const handleCellMouseDown = useCallback(
@@ -3499,265 +3443,41 @@ export const DataTable = React.forwardRef<DataTableRef, DataTableProps>(
           </div>
         </div>
 
-        {/* Context Menu */}
-        {contextMenu && (
-          <div
-            className="fixed z-[100] bg-white/90 backdrop-blur-md shadow-hard py-1 min-w-[180px] rounded border-2 border-primary overflow-hidden animate-in fade-in zoom-in slide-in-from-top-2 duration-150"
-            style={{ top: contextMenu.y, left: contextMenu.x }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-3 py-1.5 text-[0.5625rem] font-black uppercase tracking-widest text-primary/40 mb-1 border-b border-primary/10">
-              Thao tác nhanh
-            </div>
-
-            {contextMenu.r !== -1 && (
-              <>
-                <button
-                  onClick={() => {
-                    const row = filteredAndSortedData[contextMenu.r];
-                    const col = visibleColumns[contextMenu.c];
-                    const val = row[col.key];
-                    let valStr = "";
-                    if (col.type === "currency" || col.type === "money" || col.type === "number") {
-                      const num = parseMoneyToNumber(val);
-                      valStr = isNaN(num) ? "" : String(num);
-                    } else {
-                      valStr = String(formatValue(val, col.type));
-                    }
-                    navigator.clipboard.writeText(valStr);
-                    closeContextMenu();
-                  }}
-                  className="w-full px-3 py-2 text-left text-[0.625rem] font-black uppercase tracking-wider hover:bg-primary/5 flex items-center gap-2.5 transition-colors group"
-                >
-                  <Copy className="w-3.5 h-3.5 text-primary/40 group-hover:text-primary transition-colors" />
-                  <span>Sao chép giá trị ô</span>
-                </button>
-
-                <button
-                  onClick={() => {
-                    if (onCellChange) {
-                      if (selectionRange) {
-                        const minR = Math.min(selectionRange.startR, selectionRange.endR);
-                        const maxR = Math.max(selectionRange.startR, selectionRange.endR);
-                        const minC = Math.min(selectionRange.startC, selectionRange.endC);
-                        const maxC = Math.max(selectionRange.startC, selectionRange.endC);
-                        
-                        for (let r = minR; r <= maxR; r++) {
-                          for (let c = minC; c <= maxC; c++) {
-                            const row = filteredAndSortedData[r];
-                            onCellChange(row, visibleColumns[c].key, "");
-                          }
-                        }
-                        toast.success("Đã xóa dữ liệu các ô được chọn");
-                      } else {
-                        const row = filteredAndSortedData[contextMenu.r];
-                        onCellChange(row, visibleColumns[contextMenu.c].key, "");
-                        toast.success("Đã xóa dữ liệu ô");
-                      }
-                    }
-                    closeContextMenu();
-                  }}
-                  className="w-full px-3 py-2 text-left text-[0.625rem] font-black uppercase tracking-wider hover:bg-primary/5 flex items-center gap-2.5 transition-colors group text-destructive hover:text-destructive"
-                >
-                  <Eraser className="w-3.5 h-3.5 text-destructive/40 group-hover:text-destructive transition-colors" />
-                  <span>{selectionRange && (Math.abs(selectionRange.endR - selectionRange.startR) > 0 || Math.abs(selectionRange.endC - selectionRange.startC) > 0) ? "Xóa giá trị vùng chọn" : "Xóa giá trị ô"}</span>
-                </button>
-
-                <button
-                  onClick={() => {
-                    if (onDeleteSelection && selectionRange && (Math.abs(selectionRange.endR - selectionRange.startR) > 0 || Math.abs(selectionRange.endC - selectionRange.startC) > 0)) {
-                       const startR = Math.min(selectionRange.startR, selectionRange.endR);
-                       const endR = Math.max(selectionRange.startR, selectionRange.endR);
-                       const startC = Math.min(selectionRange.startC, selectionRange.endC);
-                       const endC = Math.max(selectionRange.startC, selectionRange.endC);
-                       const rowCount = endR - startR + 1;
-                       setDeleteConfirmState({
-                         isOpen: true,
-                         title: `Xác nhận xóa vùng chọn (${rowCount} dòng)?`,
-                         description: `Bạn có chắc chắn muốn xóa dữ liệu các dòng trong vùng chọn (${rowCount} dòng)? Thao tác này sẽ cập nhật lại số liệu bảng Audit.`,
-                         confirmText: `XÓA ${rowCount} DÒNG`,
-                         onConfirm: () => {
-                           onDeleteSelection({
-                             startR,
-                             endR,
-                             startC,
-                             endC,
-                           });
-                           setSelectionRange(null);
-                           setDeleteConfirmState(null);
-                         },
-                       });
-                    } else if (onDeleteRows && selectionRange && Math.abs(selectionRange.endR - selectionRange.startR) > 0) {
-                        const minR = Math.min(selectionRange.startR, selectionRange.endR);
-                        const maxR = Math.max(selectionRange.startR, selectionRange.endR);
-                        const rowsToDelete: any[] = [];
-                        for (let r = minR; r <= maxR; r++) {
-                            rowsToDelete.push(filteredAndSortedData[r]);
-                        }
-                        setDeleteConfirmState({
-                          isOpen: true,
-                          title: `Xác nhận xóa ${rowsToDelete.length} dòng đã chọn?`,
-                          description: `Bạn có chắc chắn muốn xóa ${rowsToDelete.length} dòng dữ liệu này khỏi bảng Audit?`,
-                          confirmText: `XÓA ${rowsToDelete.length} DÒNG`,
-                          onConfirm: () => {
-                            onDeleteRows(rowsToDelete);
-                            setSelectionRange(null);
-                            toast.success(`Đã xóa ${rowsToDelete.length} dòng`);
-                            setDeleteConfirmState(null);
-                          },
-                        });
-                    } else if (onDeleteRow) {
-                      if (selectionRange && Math.abs(selectionRange.endR - selectionRange.startR) > 0) {
-                         toast.error("Tính năng xóa nhiều dòng không khả dụng (thiếu onDeleteRows/onDeleteSelection)");
-                      } else {
-                         const row = filteredAndSortedData[contextMenu.r];
-                         setDeleteConfirmState({
-                           isOpen: true,
-                           title: "Xác nhận xóa dòng này?",
-                           description: "Bạn có chắc chắn muốn xóa dòng dữ liệu này khỏi bảng Audit?",
-                           confirmText: "XÓA DÒNG NÀY",
-                           onConfirm: () => {
-                             onDeleteRow(row, contextMenu.r);
-                             setDeleteConfirmState(null);
-                           },
-                         });
-                      }
-                    } else {
-                      toast.error("Tính năng xóa dòng không khả dụng cho bảng này");
-                    }
-                    closeContextMenu();
-                  }}
-                  className="w-full px-3 py-2 text-left text-[0.625rem] font-black uppercase tracking-wider hover:bg-primary/5 flex items-center gap-2.5 transition-colors group text-destructive hover:text-destructive"
-                >
-                  <Trash2 className="w-3.5 h-3.5 text-destructive/40 group-hover:text-destructive transition-colors" />
-                  <span>{selectionRange && Math.abs(selectionRange.endR - selectionRange.startR) > 0 ? "Xóa những dòng đang chọn" : "Xóa dòng này"}</span>
-                </button>
-
-                <button
-                  onClick={() => {
-                    const col = visibleColumns[contextMenu.c];
-                    setFormatModal({ isOpen: true, colKey: col.key });
-                    closeContextMenu();
-                  }}
-                  className="w-full px-3 py-2 text-left text-[0.625rem] font-black uppercase tracking-wider hover:bg-primary/5 flex items-center gap-2.5 transition-colors group"
-                >
-                  <Type className="w-3.5 h-3.5 text-primary/40 group-hover:text-primary transition-colors" />
-                  <span>Định dạng ô</span>
-                </button>
-
-                <button
-                  onClick={() => {
-                    if (onAddRow) {
-                      const targetRow = filteredAndSortedData[contextMenu.r];
-                      const actualIdx = targetRow ? data.findIndex((r) => r.id === targetRow.id) : -1;
-                      onAddRow(actualIdx >= 0 ? actualIdx : undefined);
-                      closeContextMenu();
-                    } else {
-                      toast.error("Tính năng thêm dòng không khả dụng cho bảng này");
-                      closeContextMenu();
-                    }
-                  }}
-                  className="w-full px-3 py-2 text-left text-[0.625rem] font-black uppercase tracking-wider hover:bg-accent/10 flex items-center gap-2.5 transition-colors group text-accent hover:text-accent/80"
-                >
-                  <FileText className="w-3.5 h-3.5 text-accent/60 group-hover:text-accent transition-colors" />
-                  <span>Thêm dòng mới</span>
-                </button>
-
-                <DropdownMenuSeparator className="bg-primary/10 mx-1" />
-              </>
-            )}
-
-            <button
-              onClick={() => {
-                copyColumn(contextMenu.c);
-                closeContextMenu();
-              }}
-              className="w-full px-3 py-2 text-left text-[0.625rem] font-black uppercase tracking-wider hover:bg-primary/5 flex items-center gap-2.5 transition-colors group"
-            >
-              <Copy className="w-3.5 h-3.5 text-primary/40 group-hover:text-primary transition-colors" />
-              <span>Sao chép cột</span>
-            </button>
-            <button
-              onClick={() => {
-                copySelection();
-                closeContextMenu();
-              }}
-              className="w-full px-3 py-2 text-left text-[0.625rem] font-black uppercase tracking-wider hover:bg-primary/5 flex items-center gap-2.5 transition-colors group"
-            >
-              <Table2 className="w-3.5 h-3.5 text-primary/40 group-hover:text-primary transition-colors" />
-              <span>Sao chép vùng chọn</span>
-            </button>
-            {selectionRange && (
-              <button
-                onClick={() => {
-                  if (onDeleteSelection) {
-                    onDeleteSelection(selectionRange);
-                  } else if (onCellChange) {
-                    const { startR, endR, startC, endC } = selectionRange;
-                    const minR = Math.min(startR, endR),
-                      maxR = Math.max(startR, endR);
-                    const minC = Math.min(startC, endC),
-                      maxC = Math.max(startC, endC);
-                    for (let i = minR; i <= maxR; i++) {
-                      for (let j = minC; j <= maxC; j++) {
-                        const row = filteredAndSortedData[i];
-                        onCellChange(row, visibleColumns[j].key, "");
-                      }
-                    }
-                    toast.success(
-                      `Đã xóa dữ liệu trong ${(maxR - minR + 1) * (maxC - minC + 1)} ô`,
-                    );
-                  }
-                  closeContextMenu();
-                }}
-                className="w-full px-3 py-2 text-left text-[0.625rem] font-black uppercase tracking-wider hover:bg-primary/5 flex items-center gap-2.5 transition-colors group text-destructive hover:text-destructive"
-              >
-                <Trash2 className="w-3.5 h-3.5 text-destructive/40 group-hover:text-destructive transition-colors" />
-                <span>Xóa vùng chọn</span>
-              </button>
-            )}
-            <DropdownMenuSeparator className="bg-primary/10 mx-1" />
-            <button
-              onClick={() => {
-                setSortConfig({
-                  key: visibleColumns[contextMenu.c].key,
-                  direction: "asc",
-                });
-                closeContextMenu();
-              }}
-              className="w-full px-3 py-2 text-left text-[0.625rem] font-black uppercase tracking-wider hover:bg-primary/5 flex items-center gap-2.5 transition-colors group"
-            >
-              <ChevronUp className="w-3.5 h-3.5 text-primary/40 group-hover:text-primary transition-colors" />
-              <span>Sắp xếp A-Z</span>
-            </button>
-            <button
-              onClick={() => {
-                setSortConfig({
-                  key: visibleColumns[contextMenu.c].key,
-                  direction: "desc",
-                });
-                closeContextMenu();
-              }}
-              className="w-full px-3 py-2 text-left text-[0.625rem] font-black uppercase tracking-wider hover:bg-primary/5 flex items-center gap-2.5 transition-colors group"
-            >
-              <ChevronDown className="w-3.5 h-3.5 text-primary/40 group-hover:text-primary transition-colors" />
-              <span>Sắp xếp Z-A</span>
-            </button>
-            {sortConfig && (
-              <button
-                onClick={() => {
-                  setSortConfig(null);
-                  closeContextMenu();
-                  toast.success("Đã xóa sắp xếp cột");
-                }}
-                className="w-full px-3 py-2 text-left text-[0.625rem] font-black uppercase tracking-wider hover:bg-rose-50 dark:hover:bg-rose-950/30 flex items-center gap-2.5 transition-colors group text-rose-600 hover:text-rose-700"
-              >
-                <X className="w-3.5 h-3.5 text-rose-500 stroke-[2.5]" />
-                <span>Xóa sắp xếp</span>
-              </button>
-            )}
-          </div>
-        )}
+        {/* Right-click menu. Audit results are calculated, so it only copies, formats and sorts. */}
+        {contextMenu && (() => {
+          const { x, y, r, c } = contextMenu;
+          const { key } = visibleColumns[c];
+          const manyCells = !!selectionRange &&
+            (selectionRange.startR !== selectionRange.endR || selectionRange.startC !== selectionRange.endC);
+          return (
+            <TableContextMenu
+              key={`${x}:${y}`}
+              x={x}
+              y={y}
+              note="Bảng kết quả Audit tự tính từ file đã tải nên chỉ xem, không sửa trực tiếp."
+              onClose={closeContextMenu}
+              groups={[
+                [
+                  r !== -1 && {
+                    label: "Sao chép giá trị ô",
+                    icon: Copy,
+                    onSelect: () => void copyToClipboard(copyCellValue(filteredAndSortedData[r], visibleColumns[c]), "Đã sao chép ô"),
+                  },
+                  manyCells && { label: "Sao chép vùng chọn", icon: Table2, onSelect: copySelection },
+                  { label: "Sao chép cột", icon: Copy, onSelect: () => copyColumn(c) },
+                ],
+                [
+                  { label: "Định dạng cột", icon: Type, onSelect: () => setFormatModal({ isOpen: true, colKey: key }) },
+                ],
+                [
+                  { label: "Sắp xếp A-Z", icon: ChevronUp, onSelect: () => setSortConfig({ key, direction: "asc" }) },
+                  { label: "Sắp xếp Z-A", icon: ChevronDown, onSelect: () => setSortConfig({ key, direction: "desc" }) },
+                  !!sortConfig && { label: "Xóa sắp xếp", icon: X, tone: "danger", onSelect: () => setSortConfig(null) },
+                ],
+              ]}
+            />
+          );
+        })()}
         {/* Column Format Dialog */}
         {formatModal && (
           <ColumnFormatDialog
@@ -3774,19 +3494,6 @@ export const DataTable = React.forwardRef<DataTableRef, DataTableProps>(
             }}
           />
         )}
-        <ConfirmDialog
-          isOpen={!!deleteConfirmState?.isOpen}
-          onClose={() => setDeleteConfirmState(null)}
-          onConfirm={() => {
-            if (deleteConfirmState?.onConfirm) {
-              deleteConfirmState.onConfirm();
-            }
-          }}
-          title={deleteConfirmState?.title || "Xác nhận xóa dữ liệu?"}
-          description={deleteConfirmState?.description || "Bạn có chắc chắn muốn thực hiện thao tác xóa này?"}
-          confirmText={deleteConfirmState?.confirmText || "XÓA"}
-          variant="destructive"
-        />
       </>
     );
   },

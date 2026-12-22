@@ -80,3 +80,9 @@ export function sourceRowIndex(rows: Record<string, unknown>[], row: Record<stri
   if (typeof row._originalIndex === 'number') return row._originalIndex;
   return rows.indexOf(row);
 }
+
+/** Remove exactly the stored rows behind the rows picked in a table. */
+export function removeSourceRows<T extends Record<string, unknown>>(rows: T[], picked: Record<string, unknown>[]): T[] {
+  const removed = new Set(picked.map(row => sourceRowIndex(rows, row)).filter(index => index >= 0));
+  return removed.size ? rows.filter((_, index) => !removed.has(index)) : rows;
+}

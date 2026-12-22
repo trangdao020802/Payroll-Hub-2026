@@ -20,7 +20,11 @@ interface EmployeeTableProps {
   showSidebar?: boolean;
   onToggleSidebar?: () => void;
   onDeleteRows?: (rows: any[]) => void;
+  onAddRow?: (idx?: number, row?: any) => void;
 }
+
+const describeRowDelete = (rows: any[]) =>
+  `Mọi ca làm việc của ${rows.length} dòng nhân viên này trong kỳ đang xem sẽ bị xóa khỏi Raw Data.`;
 
 function EmployeeTableComponent({
   centerCoverage,
@@ -32,7 +36,8 @@ function EmployeeTableComponent({
   onColumnFiltersChange,
   showSidebar,
   onToggleSidebar,
-  onDeleteRows
+  onDeleteRows,
+  onAddRow
 }: EmployeeTableProps) {
   const columns = useMemo(() => {
     return getDynamicEmployeeColumns(calculatedRosterData as any);
@@ -93,6 +98,8 @@ function EmployeeTableComponent({
           showRowNumber={true}
           selectable={false}
           onDeleteRows={onDeleteRows}
+          onAddRow={onAddRow}
+          describeRowDelete={describeRowDelete}
           striped={false}
           stickyHeader={true}
           storageKey="timesheet_employee"

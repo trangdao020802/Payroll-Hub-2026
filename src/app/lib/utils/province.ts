@@ -3,7 +3,7 @@ import { parseMoneyToNumber } from "./data-utils";
 import { grossPayRowAmount, grossPayTableMonth } from "./gross-pay";
 import { isMktLocalPool } from "./master-mkt-roster";
 
-/** Derived, read-only column shown beside L07 in every Master table. */
+/** Column shown beside L07 in every Master table: derived from L07 unless a province was typed in it. */
 export const PROVINCE_COLUMN = "Tỉnh";
 
 /** Province of each L07 used by Bulk Payment (business list, 2026). */
@@ -72,7 +72,10 @@ const plainUpper = (value: unknown) => String(value ?? "")
 
 const centerKey = (value: unknown) => plainUpper(value).replace(/[^A-Z0-9]/g, "");
 
-const PROVINCE_NAMES = [
+/** Shown after a Tỉnh cell is cleared. */
+export const PROVINCE_CLEAR_NOTE = "Tỉnh đã quay về giá trị tự động theo L07.";
+
+export const PROVINCE_NAMES = [
   "HÀ NỘI", "BẮC NINH", "HƯNG YÊN", "QUẢNG NINH", "VĨNH PHÚC",
   "NGHỆ AN", "HẢI PHÒNG", "PHÚ THỌ", "THANH HÓA", "THÁI NGUYÊN",
 ];
@@ -168,13 +171,58 @@ export function provinceForMktRow(row: Row): string {
   return "";
 }
 
+const PROVINCE_OVERRIDE = "_provinceOverride";
+const SPLIT_PROVINCE_OVERRIDES = "_provinceSplitOverrides";
+/** On a province row of a split transfer: the automatic provinces its share comes from. */
+export const SPLIT_AUTO_PROVINCES = "_provinceSplitAuto";
+
+const typedProvince = (row: Row) => String(row[PROVINCE_OVERRIDE] ?? "").trim();
+
 /**
- * Province of a Master row: from its L07, else for MKT Local North rows from
+ * Keep a province typed in the Tỉnh cell. A cleared cell goes back to the automatic
+ * province; typing the province the table already shows changes nothing.
+ */
+export function editRowProvince<T extends Row>(row: T, value: unknown, shown?: unknown): T {
+  const province = normalizeProvinceName(value);
+  if (province ? province === shown : !typedProvince(row)) return row;
+  const next: Row = { ...row };
+  if (province) next[PROVINCE_OVERRIDE] = province;
+  else delete next[PROVINCE_OVERRIDE];
+  return next as T;
+}
+
+const splitOverrides = (row: Row) => (row[SPLIT_PROVINCE_OVERRIDES] ?? {}) as Record<string, string>;
+
+/**
+ * The same for a Bulk Payment transfer. A transfer split by province keeps one
+ * typed province per share, so each of its rows is edited on its own.
+ */
+export function editTransactionProvince<T extends Row>(row: T, value: unknown, shareProvinces?: readonly string[]): T {
+  if (!shareProvinces?.length) {
+    const next: Row = { ...editRowProvince(row, value) };
+    if (!next[PROVINCE_OVERRIDE]) delete next[SPLIT_PROVINCE_OVERRIDES];
+    return next as T;
+  }
+  const province = normalizeProvinceName(value);
+  const overrides = { ...splitOverrides(row) };
+  for (const automatic of shareProvinces) {
+    if (province && province !== automatic) overrides[automatic] = province;
+    else delete overrides[automatic];
+  }
+  const next: Row = { ...row, [SPLIT_PROVINCE_OVERRIDES]: overrides };
+  if (!Object.keys(overrides).length) delete next[SPLIT_PROVINCE_OVERRIDES];
+  return next as T;
+}
+
+/**
+ * Province of a Master row: the one typed in its Tỉnh cell, else from its L07, else for MKT Local North rows from
  * the Mã AE (method 2) or the Roster's TÁCH TỈNH (method 1), else from a
  * single-province BU.
  */
 export function provinceForRow(row: Row | null | undefined, rosterProvince?: RowProvinceResolver): string {
   if (!row) return "";
+  const typed = typedProvince(row);
+  if (typed) return typed;
   const own = provinceForL07(rowL07(row));
   if (own) return own;
   const business = provinceForBusiness(rowBusiness(row));
@@ -192,7 +240,7 @@ export function provinceForRosterRow(row: Row): string {
   return rosterRowTachTinh(row) || provinceForL07(rowL07(row)) || provinceForBusiness(rowBusiness(row));
 }
 
-/** Display copy with the derived province; the stored row is never modified. */
+/** Display copy with its province; the stored row is never modified. */
 export function withProvince<T extends Row>(row: T, rosterProvince?: RowProvinceResolver): T {
   const province = provinceForRow(row, rosterProvince);
   return { ...row, [PROVINCE_COLUMN]: province };
@@ -244,13 +292,14 @@ export function createTransactionProvinceResolver(
   });
 
   return (row: Row) => {
-    const own = provinceForL07(rowL07(row));
+    const own = typedProvince(row) || provinceForL07(rowL07(row));
     if (own) return own;
+    const overrides = splitOverrides(row);
     const id = cleanId(row["Document ID"] ?? row["ID Number"]);
     const account = cleanAccount(row["Beneficiary Account No."] ?? row["Bank Account Number"]);
     for (const { byId, byAccount } of indexes) {
       const found = (id ? byId.get(id) : undefined) ?? (account ? byAccount.get(account) : undefined);
-      if (found?.size) return joinUnique(found);
+      if (found?.size) return joinUnique([...found].map(province => overrides[province] || province));
     }
     return provinceForBusiness(rowBusiness(row));
   };
@@ -259,6 +308,8 @@ export function createTransactionProvinceResolver(
 export interface ProvinceShare {
   province: string;
   amount: number;
+  /** Provinces of the Gross Pay behind this share, before any typed province. */
+  automatic: string[];
 }
 
 export const TRANSACTION_AMOUNT_COLUMN = "Payment Amount";
@@ -308,17 +359,34 @@ export function createTransactionProvinceSplitter(
   };
 
   return (row: Row) => {
+    if (typedProvince(row)) return [];
     const payment = parseMoneyToNumber(row[TRANSACTION_AMOUNT_COLUMN]);
     const gross = [...(grossByProvince(row) ?? [])].filter(([, amount]) => amount > 0);
     const grossTotal = gross.reduce((sum, [, amount]) => sum + amount, 0);
     if (gross.length < 2 || !Number.isFinite(payment) || payment <= 0 || grossTotal <= 0) return [];
-    const shares = gross.map(([province, amount]) => ({ province, amount: Math.round(payment * amount / grossTotal) }));
+    const overrides = splitOverrides(row);
+    const byProvince = new Map<string, ProvinceShare>();
+    for (const [automatic, grossAmount] of gross) {
+      const province = overrides[automatic] || automatic;
+      const share = byProvince.get(province) ?? { province, amount: 0, automatic: [] };
+      share.amount += Math.round(payment * grossAmount / grossTotal);
+      share.automatic.push(automatic);
+      byProvince.set(province, share);
+    }
+    const shares = [...byProvince.values()];
+    if (shares.length < 2) return [];
     // Rounding difference goes to the largest share so the rows add up to the transfer.
     const largest = shares.reduce((best, share) => (share.amount > best.amount ? share : best), shares[0]);
     largest.amount += Math.round(payment) - shares.reduce((sum, share) => sum + share.amount, 0);
     return shares;
   };
 }
+
+/** The part of a province row that says which share of its transfer is edited. */
+export const pickProvinceShare = (row: Row): Row => ({
+  [PROVINCE_COLUMN]: row[PROVINCE_COLUMN],
+  [SPLIT_AUTO_PROVINCES]: row[SPLIT_AUTO_PROVINCES],
+});
 
 /**
  * Display rows of a transfer: one per province when it is split, each with
@@ -335,6 +403,7 @@ export function splitTransactionRowByProvince<T extends Row>(
     ...row,
     id: `${sourceKey}::province-${index + 1}`,
     _provinceSplitOf: sourceKey,
+    [SPLIT_AUTO_PROVINCES]: share.automatic,
     [PROVINCE_COLUMN]: share.province,
     [TRANSACTION_AMOUNT_COLUMN]: share.amount,
   }));

@@ -71,7 +71,7 @@ import { formatVNRobust } from "../../lib/utils/format-utils";
 import { Button } from "../../components/ui/button";
 import { useMasterAELogic, MasterAETab } from "../../hooks/useMasterAELogic";
 import { BulkPayment } from "../04-balance/BulkPayment";
-import { PROVINCE_COLUMN, insertProvinceColumn, provinceForRow } from "../../lib/utils/province";
+import { PROVINCE_CLEAR_NOTE, PROVINCE_COLUMN, PROVINCE_NAMES, insertProvinceColumn, provinceForRow } from "../../lib/utils/province";
 import { createMktRosterProvinceResolver } from "../../lib/utils/pivot-utils";
 import { HoldAETable } from "./components/HoldAETable";
 
@@ -148,6 +148,7 @@ export function MasterAE({ initialTab }: { initialTab?: MasterAETab } = {}) {
     reMapAECodes,
     handleCellChange,
     handleDeleteRow,
+    handleDeleteRows,
     clearCurrentTableData,
   } = useMasterAELogic(initialTab);
 
@@ -254,7 +255,7 @@ export function MasterAE({ initialTab }: { initialTab?: MasterAETab } = {}) {
     return () => window.removeEventListener("master-ae-request-tab-change", handleRequestTabChange);
   }, [setActiveTab]);
 
-  const handleAddRow = (idx?: number) => {
+  const handleAddRow = (idx?: number, row?: Record<string, unknown>) => {
     if (activeTab === "BulkPayment") return;
 
     // Auto increment primary key or just generate a unique row
@@ -277,7 +278,7 @@ export function MasterAE({ initialTab }: { initialTab?: MasterAETab } = {}) {
       newRow.id = `custom_${crypto.randomUUID()}`;
       newRow["Tháng báo cáo"] = currentPeriodVal;
 
-      let insertIdx = idx === undefined ? undefined : sourceRowIndex(data, currentData.data[idx]);
+      let insertIdx = row ? sourceRowIndex(data, row) : idx === undefined ? undefined : sourceRowIndex(data, currentData.data[idx]);
       if (insertIdx === undefined && tableRef.current) {
         const activeCell = tableRef.current.getActiveCell?.();
         const filteredAndSorted = tableRef.current.getFilteredAndSortedData?.();
@@ -726,7 +727,7 @@ export function MasterAE({ initialTab }: { initialTab?: MasterAETab } = {}) {
         
         if (isLabel) type = "label";
 
-        const isReadOnly = header === PROVINCE_COLUMN || (
+        const isReadOnly = (
           activeTab === "Hold_AE" &&
           [
             "Tháng báo cáo",
@@ -850,6 +851,7 @@ export function MasterAE({ initialTab }: { initialTab?: MasterAETab } = {}) {
           sortable: header === "Nghiệp vụ" ? false : true,
           filterable: true,
           readOnly: isReadOnly,
+          ...(header === PROVINCE_COLUMN && { suggestions: PROVINCE_NAMES, clearNote: PROVINCE_CLEAR_NOTE }),
           render: renderOption,
           width: header === "Nghiệp vụ" ? 140 : undefined,
           showGrandTotal:
@@ -1225,7 +1227,8 @@ export function MasterAE({ initialTab }: { initialTab?: MasterAETab } = {}) {
                             data={currentData.data}
                             onFilteredDataChange={handleFilteredTableDataChange}
                             onCellChange={(row, col, val) => handleCellChange(activeTab, row, col, val)}
-                            onDeleteRow={(row, idx) => handleDeleteRow(activeTab, row)}
+                            onDeleteRow={(row) => handleDeleteRow(activeTab, row)}
+                            onDeleteRows={(rows) => handleDeleteRows(activeTab, rows)}
                             onAddRow={handleAddRow}
                             isEditable={true}
                             stickyFirstColumn={false}

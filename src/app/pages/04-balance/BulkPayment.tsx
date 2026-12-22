@@ -6,11 +6,14 @@ import { getDeductionContribution } from "../../lib/utils/reconciliation-sync";
 import { aggregateAdjustmentTotals } from "../../lib/utils/adjustment-summary";
 import { downloadTransactionBankExport } from "../../lib/utils/excel-export";
 import {
+  PROVINCE_CLEAR_NOTE,
   PROVINCE_COLUMN,
+  PROVINCE_NAMES,
   TRANSACTION_AMOUNT_COLUMN,
   createTransactionProvinceResolver,
   createTransactionProvinceSplitter,
   insertProvinceColumn,
+  pickProvinceShare,
   provinceForRow,
   splitTransactionRowByProvince,
 } from "../../lib/utils/province";
@@ -307,6 +310,7 @@ export function BulkPayment({
     handleExportExcel,
     handleCellChange,
     handleSaveTransactionEdits,
+    handleAddRow,
     handleDeleteRow,
     handleDeleteRows,
     handleRefresh,
@@ -343,10 +347,6 @@ export function BulkPayment({
   }, [globalMonth, handleClearTransactionFilters]);
   const [internalShowLeftCard, setInternalShowLeftCard] = useState(true);
   const [showClearDialog, setShowClearDialog] = useState(false);
-  const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<{
-    row?: any;
-    rows?: any[];
-  } | null>(null);
 
   const [editingCell, setEditingCell] = useState<{
     id: string;
@@ -856,15 +856,37 @@ export function BulkPayment({
       toast.info("Giao dịch này đã tách theo tỉnh theo Gross Pay, nên không sửa được Payment Amount của từng tỉnh.");
       return;
     }
-    handleCellChange(source, colKey, value);
+    // Each province row of a split transfer keeps its own typed province.
+    handleCellChange(colKey === PROVINCE_COLUMN ? { ...source, ...pickProvinceShare(row) } : source, colKey, value);
   }, [handleCellChange, sourceTransaction]);
+  const handleTransactionTableAddRow = useCallback((_idx?: number, row?: any) => {
+    handleAddRow(row && sourceTransaction(row));
+    toast.success("Đã thêm dòng giao dịch mới");
+  }, [handleAddRow, sourceTransaction]);
+  const describeTransactionDelete = useCallback((rows: any[]) => {
+    const transfers = [...new Set(rows.map(sourceTransaction))];
+    const amount = formatMoneyVND(transfers.reduce((sum, row) => sum + parseMoneyToNumber(row[TRANSACTION_AMOUNT_COLUMN] || 0), 0)) + " đ";
+    const target = transfers.length === 1
+      ? `Xóa giao dịch của ${transfers[0]["Beneficiary Name"] || "dòng chưa có tên"}, ${amount}.`
+      : `Xóa ${transfers.length} giao dịch, tổng ${amount}.`;
+    return rows.some((row) => row._provinceSplitOf)
+      ? `${target} Giao dịch đã tách theo tỉnh bị xóa ở mọi dòng tỉnh.`
+      : target;
+  }, [sourceTransaction]);
   const handleTransactionTableDeleteRow = useCallback(
-    (row: any) => setDeleteConfirmTarget({ row: sourceTransaction(row) }),
-    [sourceTransaction],
+    (row: any) => {
+      handleDeleteRow(sourceTransaction(row));
+      toast.success("Đã xóa dòng giao dịch và cập nhật lại số liệu");
+    },
+    [handleDeleteRow, sourceTransaction],
   );
   const handleTransactionTableDeleteRows = useCallback(
-    (rows: any[]) => setDeleteConfirmTarget({ rows: [...new Set(rows.map(sourceTransaction))] }),
-    [sourceTransaction],
+    (rows: any[]) => {
+      const transfers = [...new Set(rows.map(sourceTransaction))];
+      handleDeleteRows(transfers);
+      toast.success(`Đã xóa ${transfers.length} giao dịch và cập nhật lại số liệu`);
+    },
+    [handleDeleteRows, sourceTransaction],
   );
 
   const reconciliationNeedsSync = useMemo(() => {
@@ -1993,7 +2015,7 @@ export function BulkPayment({
         label: header,
         type,
         align: type === "currency" ? ("right" as const) : ("left" as const),
-        ...(header === PROVINCE_COLUMN && { readOnly: true }),
+        ...(header === PROVINCE_COLUMN && { suggestions: PROVINCE_NAMES, clearNote: PROVINCE_CLEAR_NOTE }),
       };
     });
   }, [appData.BankExport?.headers, displayBankExportData]);
@@ -3519,9 +3541,12 @@ export function BulkPayment({
                     columns={tableColumns}
                     data={visibleTransactionRows}
                     onCellChange={showAllMonths ? undefined : handleTransactionTableCellChange}
+                    onAddRow={showAllMonths ? undefined : handleTransactionTableAddRow}
+                    describeRowDelete={describeTransactionDelete}
                     onDeleteRow={showAllMonths ? undefined : handleTransactionTableDeleteRow}
                     onDeleteRows={showAllMonths ? undefined : handleTransactionTableDeleteRows}
                     isEditable={!showAllMonths}
+                    readOnlyReason={showAllMonths ? "Đang xem tất cả tháng nên chỉ xem. Bấm “Tháng đang chọn” để sửa." : undefined}
                     externalSearchTerm={searchTerm}
                     onExternalSearchChange={setSearchTerm}
                     onColumnFiltersChange={setTransactionHasFilters}
@@ -4280,112 +4305,6 @@ export function BulkPayment({
         </DialogContent>
       </Dialog>
 
-      {/* Delete Confirmation Modal Dialog with Save */}
-      <Dialog
-        open={!!deleteConfirmTarget}
-        onOpenChange={(open) => !open && setDeleteConfirmTarget(null)}
-      >
-        <DialogContent className="sm:max-w-md bg-white border border-slate-200 shadow-2xl rounded-2xl p-6">
-          <DialogHeader className="gap-2">
-            <DialogTitle className="flex items-center gap-2.5 text-rose-600 font-extrabold text-base">
-              <div className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-center shrink-0">
-                <Trash2 className="w-5 h-5 text-rose-600" />
-              </div>
-              <span>Xác nhận xóa dòng giao dịch</span>
-            </DialogTitle>
-            <DialogDescription className="text-xs text-slate-600 leading-relaxed pt-1">
-              Bạn có chắc chắn muốn xóa dòng giao dịch này không?
-            </DialogDescription>
-          </DialogHeader>
-
-          {deleteConfirmTarget?.row && (
-            <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200/80 text-xs flex flex-col gap-1.5 text-slate-800">
-              <div className="flex justify-between items-center">
-                <span className="text-slate-500 font-semibold">
-                  Người thụ hưởng:
-                </span>
-                <strong className="text-slate-900 font-bold">
-                  {deleteConfirmTarget.row["Beneficiary Name"] ||
-                    deleteConfirmTarget.row["Full name"] ||
-                    "N/A"}
-                </strong>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-slate-500 font-semibold">
-                  STK Ngân hàng:
-                </span>
-                <strong className="tabular-nums text-slate-900">
-                  {deleteConfirmTarget.row["Beneficiary Account No."] ||
-                    deleteConfirmTarget.row["Bank Account Number"] ||
-                    "N/A"}
-                </strong>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-slate-500 font-semibold">
-                  Số tiền chuyển:
-                </span>
-                <strong className="tabular-nums text-emerald-700 font-extrabold">
-                  {formatMoneyVND(
-                    parseMoneyToNumber(
-                      deleteConfirmTarget.row["Payment Amount"] ||
-                        deleteConfirmTarget.row["Payment amount"] ||
-                        0,
-                    ),
-                  )}
-                </strong>
-              </div>
-            </div>
-          )}
-
-          {deleteConfirmTarget?.rows && deleteConfirmTarget.rows.length > 0 && (
-            <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200/80 text-xs text-slate-800">
-              Đang chọn xóa{" "}
-              <strong className="text-rose-600 font-extrabold">
-                {deleteConfirmTarget.rows.length}
-              </strong>{" "}
-              dòng giao dịch khỏi Bảng kê Bank Export.
-            </div>
-          )}
-
-          <div className="bg-amber-50/90 border border-amber-200 p-3 rounded-xl text-[11px] text-amber-900 leading-relaxed font-medium">
-            💡 Sau khi bạn bấm <strong>Bấm lưu & Cập nhật</strong>, dòng giao
-            dịch sẽ bị xóa và các chỉ số tổng hợp BU, chênh lệch ròng cùng bảng
-            đối soát sẽ tự động tính toán lại theo số liệu mới.
-          </div>
-
-          <DialogFooter className="gap-2 sm:gap-2 pt-2 border-t border-slate-100">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setDeleteConfirmTarget(null)}
-              className="px-4 py-2 text-xs font-bold rounded-xl border-slate-200 text-slate-700 hover:bg-slate-100"
-            >
-              Hủy bỏ
-            </Button>
-            <Button
-              type="button"
-              onClick={() => {
-                if (deleteConfirmTarget?.row) {
-                  handleDeleteRow(deleteConfirmTarget.row);
-                } else if (
-                  deleteConfirmTarget?.rows &&
-                  deleteConfirmTarget.rows.length > 0
-                ) {
-                  handleDeleteRows(deleteConfirmTarget.rows);
-                }
-                setDeleteConfirmTarget(null);
-                toast.success(
-                  "Đã xóa dòng giao dịch và lưu cập nhật dữ liệu thành công!",
-                );
-              }}
-              className="px-4 py-2 text-xs font-extrabold bg-rose-600 hover:bg-rose-700 text-white rounded-xl shadow-xs flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
-            >
-              <Save className="w-3.5 h-3.5" />
-              <span>Bấm lưu & Cập nhật</span>
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </motion.div>
   );
 }

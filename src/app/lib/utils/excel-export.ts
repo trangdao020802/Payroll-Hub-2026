@@ -475,6 +475,11 @@ export function prepareTransactionBankExportRows(
   });
 }
 
+/** Transfers that can be sent to the bank: a new row without a beneficiary is left out. */
+export function downloadableBankRows<T extends Record<string, unknown>>(rows: T[]): T[] {
+  return rows.filter((row) => !row._isNew);
+}
+
 export function downloadTransactionBankExport(
   rows: Array<Record<string, unknown>>,
   fileName = `Bank_Export_${new Date().toISOString().split("T")[0]}.xlsx`,
@@ -485,7 +490,7 @@ export function downloadTransactionBankExport(
     : [...BANK_TRANSACTION_EXPORT_HEADERS];
 
   const worksheet = XLSX.utils.json_to_sheet(
-    prepareTransactionBankExportRows(rows, exportHeaders),
+    prepareTransactionBankExportRows(downloadableBankRows(rows), exportHeaders),
     { header: [...exportHeaders] },
   );
   const workbook = XLSX.utils.book_new();

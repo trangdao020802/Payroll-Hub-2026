@@ -22,6 +22,8 @@ import {
   markTransactionSaved,
 } from "../lib/utils/transaction-activity";
 import {
+  createBlankTransactionRow,
+  insertTransactionRow,
   applyTransactionDraftCellEdit,
   saveTransactionDraft,
   type TransactionDraft,
@@ -35,7 +37,6 @@ import {
 import {
   downloadTransactionBankExport,
 } from "../lib/utils/excel-export";
-import { PROVINCE_COLUMN } from "../lib/utils/province";
 import { inferArisingYear } from "../lib/utils/payroll-period";
 
 // ==========================================
@@ -934,7 +935,6 @@ export function useBulkPaymentLogic() {
 
   // 8. DATA TABLE ROW & CELL EDIT HANDLERS
   const handleCellChange = useCallback((row: any, colKey: string, value: any) => {
-    if (colKey === PROVINCE_COLUMN) return;
     setTransactionDraft((currentDraft) =>
       applyTransactionDraftCellEdit(
         savedBankExportRows,
@@ -975,6 +975,30 @@ export function useBulkPaymentLogic() {
       "Đã lưu sửa Batch Payment trên máy. Bấm Lưu tháng để cập nhật Supabase và lịch sử Check STK & ID.",
     );
   }, [activeTransactionDraft, hasPendingTransactionEdits, updateAppData]);
+
+  const handleAddRow = useCallback((above?: any) => {
+    const added = createBlankTransactionRow(appData.globalMonth || "03.2026", generateUUID());
+    updateAppData((prev) => {
+      const includesDraft =
+        Boolean(activeTransactionDraft) &&
+        prev.BankExport.data === activeTransactionDraft?.sourceRows;
+      return cacheActiveTransactionMonth({
+        ...prev,
+        BankExport: {
+          ...prev.BankExport,
+          data: insertTransactionRow(includesDraft ? activeTransactionDraft!.rows : prev.BankExport.data, above, added),
+        },
+        TransactionActivity: includesDraft
+          ? commitTransactionEdits(
+              prev,
+              new Date().toISOString(),
+              activeTransactionDraft!.editCount + 1,
+            )
+          : markTransactionSaved(prev),
+      });
+    });
+    setTransactionDraft(null);
+  }, [activeTransactionDraft, appData.globalMonth, updateAppData]);
 
   const handleDeleteRow = useCallback((rowToDelete: any) => {
     updateAppData((prev) => {
@@ -1162,6 +1186,7 @@ LỆCH ACC & AE:\t${formatMoneyVND(calculationSummary.diff).replace(" ₫", "")}
     handleExportExcel,
     handleCellChange,
     handleSaveTransactionEdits,
+    handleAddRow,
     handleDeleteRow,
     handleDeleteRows,
     handleRefresh,

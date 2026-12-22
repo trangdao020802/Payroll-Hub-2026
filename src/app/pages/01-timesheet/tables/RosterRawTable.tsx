@@ -22,6 +22,7 @@ interface RosterRawTableProps {
   showSidebar?: boolean;
   onToggleSidebar?: () => void;
   onDeleteRows?: (rows: any[]) => void;
+  onAddRow?: (idx?: number, row?: any) => void;
 }
 
 function RosterRawTableComponent({
@@ -35,7 +36,8 @@ function RosterRawTableComponent({
   onColumnFiltersChange,
   showSidebar,
   onToggleSidebar,
-  onDeleteRows
+  onDeleteRows,
+  onAddRow
 }: RosterRawTableProps) {
   useEffect(() => {
     const handleOverlapFilter = (e: any) => {
@@ -128,6 +130,7 @@ function RosterRawTableComponent({
           showRowNumber={true}
           selectable={false}
           onDeleteRows={onDeleteRows}
+          onAddRow={onAddRow}
           striped={false}
           stickyHeader={true}
           storageKey="timesheet_roster_raw"

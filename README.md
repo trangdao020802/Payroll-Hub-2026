@@ -70,7 +70,14 @@ Mọi bảng Master (Gross Pay, Deductions, Bulk Payment, Pivot Master) có cộ
 
 Dòng Bulk Payment không có L07 nên lấy Tỉnh của cùng người theo Document ID, sau đó theo STK, lần lượt trong Gross Pay, Deductions và Bank sheet. Người có lương ở nhiều tỉnh được **tách thành nhiều dòng** trong bảng Bulk Payment, mỗi tỉnh một dòng, số tiền chia theo Gross Pay của người đó trong tháng. Ví dụ chuyển khoản 1.095.000 cho người có Gross Pay ở Ham Nghi 149.833 và Ngo Si Lien 945.167 hiện hai dòng: HÀ NỘI 149.833 và BẮC NINH 945.167. Nếu số chuyển khác tổng Gross Pay (đã trừ khấu trừ), số tiền được chia theo tỷ lệ và làm tròn đến đồng sao cho cộng lại đúng số chuyển. Các dòng tách dùng chung một giao dịch: sửa tên, STK... ở dòng nào cũng áp dụng cho giao dịch đó, xoá là xoá cả giao dịch, còn Payment Amount của từng tỉnh thì không sửa được. File gửi ngân hàng, đối chiếu và số giao dịch vẫn tính mỗi người một dòng; sheet Transaction trong file Excel Master cũng tách như bảng. L07 không có trong danh sách chỉ được suy ra khi BU chỉ thuộc một tỉnh (AHP, ATH, ATN, APT); còn lại để trống.
 
-Cột chỉ để xem, lọc, sắp xếp và xuất Excel: không sửa được, không ghi vào dữ liệu gốc và không đồng bộ lên Supabase. Thêm trung tâm mới bằng cách bổ sung một dòng vào `PROVINCE_BY_L07`.
+**Sửa Tỉnh:** nhấp đúp vào ô Tỉnh ở bảng nào cũng sửa được, có gợi ý tên tỉnh, gõ tắt hoặc không dấu cũng nhận (`BN`, `hai phong`). Tỉnh đã gõ thắng Tỉnh tự động và được lưu, đồng bộ cùng dòng đó. Xoá trống ô thì quay về Tỉnh tự động.
+
+- **Gross Pay:** Tỉnh đã gõ được dùng khi tách dòng Bulk Payment và trong bảng đối chiếu theo tỉnh.
+- **Bulk Payment:** mỗi dòng của giao dịch đã tách sửa riêng. Hai phần cùng một tỉnh thì gộp lại thành một dòng. Bấm **Lưu sửa** như các cột khác.
+- **Pivot Master:** lưu theo tháng, BU và L07 (`PivotProvinceOverrides`), chỉ áp dụng cho Pivot và sheet Pivot trong file Excel Master.
+- Tháng Deductions đã lưu Hold thì đang khoá, phải bấm Delete Saved Hold trước khi sửa.
+
+Xử lý lại một file ở Setting Master thay các dòng của file đó, nên Tỉnh đã gõ trên các dòng ấy cũng mất. Thêm trung tâm mới bằng cách bổ sung một dòng vào `PROVINCE_BY_L07`.
 
 ### MKT Local North
 
@@ -82,6 +89,14 @@ Dòng có L07 là MKT Local North (kể cả `MKT LOCAL NORTH_HP/_TH/_TN/_PT`) �
 Nút **Đối chiếu MKT** ở Pivot Master có thêm bảng **Theo tỉnh**: Gross Pay, Roster và Roster − Gross Pay của từng tỉnh. Gross Pay của mỗi người được tính trọn vào đúng tỉnh hiện ở cột Tỉnh, còn Roster tính theo TÁCH TỈNH của từng dòng như trong file Roster. Vì vậy tổng các tỉnh luôn bằng tổng Gross Pay (FINAL NORTH) và tổng Roster (file MKT Local North); người có Roster ở nhiều tỉnh sẽ hiện chênh lệch ở các tỉnh phụ. Gross Pay chưa có Roster nằm ở dòng "Chưa rõ tỉnh". Bảng cũng báo số tiền Roster có TÁCH TỈNH khác tỉnh của Charge To Center.
 
 File MKT Local North đã tải trước bản này cần được tải lên và xử lý lại ở Setting Master để app đọc được cột TÁCH TỈNH.
+
+## Menu chuột phải trong bảng
+
+Bấm chuột phải vào một ô để sao chép, thêm dòng, xoá giá trị, xoá dòng, định dạng cột và sắp xếp. Kéo chọn nhiều ô trước thì các lệnh áp dụng cho cả vùng chọn. Menu chỉ hiện những lệnh bảng đó làm được: bảng chỉ xem (Audit, Analytics, Tất cả tháng) và tháng Deductions đã khoá chỉ có sao chép, định dạng và sắp xếp.
+
+- **Gross Pay, Bulk Payment:** dòng mới nằm ngay dưới dòng được bấm. Giao dịch mới chưa có tên, STK hay Document ID thì không vào file gửi ngân hàng.
+- **Deductions:** dòng mới hiện ngay, nhưng chỉ được tính vào tổng, Reconciliation và Bulk Payment khi đã đủ ID Number, Full name, BU và L07.
+- **Timesheet:** thêm dòng ở Raw Data tạo một ca mới cùng nhân viên, ngày và cơ sở, chưa có Type và giờ. Bảng Employee và Center là bảng tổng hợp nên ca mới được thêm ở Raw Data. Xoá một dòng tổng hợp là xoá các ca của đúng dòng đó trong kỳ đang xem.
 
 ## Timesheet · Cách tính tổng
 

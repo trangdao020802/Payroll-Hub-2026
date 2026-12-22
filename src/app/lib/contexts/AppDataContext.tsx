@@ -21,9 +21,10 @@ import { dedupeTimesheetRosterRowsInChunks } from "../utils/timesheet-roster-uti
 import { applyExtraSummerInstructorBonus } from "../utils/gross-pay";
 import { normalizeGrossPaySpecialCenters } from "../utils/master-special-centers";
 import { reconcileHoldTransactionRows } from "../utils/hold-carryover";
-import { createDeductionsRowProjector, getDeductionsHeaders } from "../utils/deductions-view";
+import { createDeductionsRowProjector, getDeductionsHeaders, projectDeductionsDrafts } from "../utils/deductions-view";
 import {
   hasRequiredDeductionsFields,
+  isDraftDeductionsRow,
 } from "../utils/deductions-row-validation";
 import {
   detectAndRecordAppDataChanges,
@@ -437,7 +438,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
               saved.Hold_AE = {
                 ...saved.Hold_AE,
                 data: reconcileHoldTransactionRows(
-                  saved.Hold_AE.data.filter(hasRequiredDeductionsFields),
+                  saved.Hold_AE.data.filter((row: unknown) => hasRequiredDeductionsFields(row) || isDraftDeductionsRow(row)),
                 ),
               };
             }
@@ -906,8 +907,9 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       ...Hold_AE,
       headers: computedHoldHeaders,
       data: projectDeductionsRows(Hold_AE.data),
+      draftRows: projectDeductionsDrafts(Hold_AE.data, globalMonth || "03.2026"),
     };
-  }, [Hold_AE, computedHoldHeaders, projectDeductionsRows, needsHoldDerivedData]);
+  }, [Hold_AE, computedHoldHeaders, projectDeductionsRows, needsHoldDerivedData, globalMonth]);
 
   const computedPresent = useMemo(() => {
     if (!state.present.Hold_AE || state.present.Hold_AE === computedHoldAE) {

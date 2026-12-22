@@ -1,4 +1,12 @@
-import { applyTimesheetPivotEdit, applyTimesheetRosterCellEdit, getRosterSourceKey } from "../../lib/utils/timesheet-edits";
+import {
+  applyTimesheetPivotEdit,
+  applyTimesheetRosterCellEdit,
+  createTimesheetRosterRow,
+  getRosterSourceKey,
+  removeTimesheetRosterRows,
+  timesheetCenterSourceRows,
+  timesheetEmployeeSourceRows,
+} from "../../lib/utils/timesheet-edits";
 import { useMissingTimesheetCenters } from "../../hooks/useMissingTimesheetCenters";
 import { SupabaseSchemaError } from '../../lib/utils/supabase-sync-errors';
 import { useTableRestore } from '../../hooks/useTableRestore';
@@ -1781,7 +1789,7 @@ export function TimesheetHub() {
       ),
       updatedAt: new Date().toISOString(),
     }), true, true);
-    toast.success("Đã lưu thay đổi vào bảng Raw Data");
+    toast.success("Đã lưu thay đổi vào bảng Raw Data", { id: "timesheet-raw-saved" });
   }, [updateAppData]);
 
   const handleEmployeeCellChange = useCallback((row: any, colKey: string, value: any) => {
@@ -1929,60 +1937,89 @@ export function TimesheetHub() {
   }, [processedRosterData, updateAppData]);
 
   const handleRosterDeleteRows = useCallback((rowsToDelete: any[]) => {
-    const idsToDelete = new Set(
-      rowsToDelete.map((r) => r.id || r._uuid || r._recordId || `${r.ma_nv}_${r.ngay}_${r.gio_vao}`)
-    );
     updateAppData((prev) => ({
       ...prev,
-      Timesheet_Roster: (prev.Timesheet_Roster || []).filter((r: any) => {
-        const key = r.id || r._uuid || r._recordId || `${r.ma_nv}_${r.ngay}_${r.gio_vao}`;
-        return !idsToDelete.has(key);
-      }),
+      Timesheet_Roster: removeTimesheetRosterRows(prev.Timesheet_Roster || [], rowsToDelete),
     }), true, true, ["Timesheet_Roster"]);
     toast.success(`Đã xóa ${rowsToDelete.length} dòng dữ liệu Roster`);
   }, [updateAppData]);
 
-  const handleEmployeeDeleteRows = useCallback((rowsToDelete: any[]) => {
-    const empCodesToDelete = new Set(
-      rowsToDelete.map((r) => String(r.employeeId || r.ma_nv || r.ma_nv_calculated || r["ID Number"] || "").trim().toLowerCase())
-    );
+  /** Delete the shifts behind summary rows, and the edits typed on the ones that disappear. */
+  const deleteSummaryRows = useCallback((
+    rowsToDelete: any[],
+    sourceRowsOf: (shifts: any[], summary: any) => any[],
+    overrideField: "Timesheet_EmployeeOverrides" | "Timesheet_CenterOverrides",
+    deleted: string,
+  ) => {
+    const shifts = [...new Set(rowsToDelete.flatMap((row) => sourceRowsOf(processedRosterData, row)))];
+    if (shifts.length === 0) {
+      toast.error("Không tìm thấy ca làm việc của dòng này trong kỳ đang xem. Hãy tính lại Timesheet rồi thử lại.");
+      return;
+    }
+    const removed = new Set(shifts);
+    const remaining = processedRosterData.filter((shift: any) => !removed.has(shift));
     updateAppData((prev) => {
-      const prevOverrides = { ...(prev.Timesheet_EmployeeOverrides || {}) };
-      empCodesToDelete.forEach((code) => {
-        delete prevOverrides[code];
-      });
+      const overrides = { ...(prev[overrideField] || {}) };
+      for (const row of rowsToDelete) {
+        if (sourceRowsOf(remaining, row).length > 0) continue;
+        const key = String(row._overrideKey || row.employeeId || row.l07 || "").trim();
+        if (overrideField === "Timesheet_CenterOverrides" || !remaining.some((shift: any) => String(shift.ma_nv) === key)) {
+          delete overrides[overrideField === "Timesheet_CenterOverrides" ? key.toUpperCase() : key];
+        }
+      }
       return {
         ...prev,
-        Timesheet_EmployeeOverrides: prevOverrides,
-        Timesheet_Roster: (prev.Timesheet_Roster || []).filter((r: any) => {
-          const empCode = String(r.ma_nv || r.employeeId || "").trim().toLowerCase();
-          return !empCodesToDelete.has(empCode);
-        }),
+        [overrideField]: overrides,
+        Timesheet_Roster: removeTimesheetRosterRows(prev.Timesheet_Roster || [], shifts),
       };
     }, true, true, ["Timesheet_Roster"]);
-    toast.success(`Đã xóa dữ liệu của ${rowsToDelete.length} nhân viên`);
+    toast.success(`Đã xóa ${deleted} (${shifts.length} ca làm việc)`);
+  }, [processedRosterData, updateAppData]);
+
+  const handleEmployeeDeleteRows = useCallback((rows: any[]) =>
+    deleteSummaryRows(rows, timesheetEmployeeSourceRows, "Timesheet_EmployeeOverrides", `${rows.length} dòng nhân viên`),
+  [deleteSummaryRows]);
+
+  const handleCenterDeleteRows = useCallback((rows: any[]) =>
+    deleteSummaryRows(rows, timesheetCenterSourceRows, "Timesheet_CenterOverrides", `${rows.length} cơ sở`),
+  [deleteSummaryRows]);
+
+  /** Add a shift under a Raw Data row, for the same person, day and center. */
+  const addRosterRow = useCallback((source: any) => {
+    const added = createTimesheetRosterRow(source, crypto.randomUUID());
+    updateAppData((prev) => {
+      const roster = [...(prev.Timesheet_Roster || [])];
+      const sourceKey = getRosterSourceKey(source);
+      const index = roster.findIndex((row) => getRosterSourceKey(row) === sourceKey);
+      roster.splice(index >= 0 ? index + 1 : roster.length, 0, added);
+      return { ...prev, Timesheet_Roster: roster, updatedAt: new Date().toISOString() };
+    }, true, true, ["Timesheet_Roster"]);
   }, [updateAppData]);
 
-  const handleCenterDeleteRows = useCallback((rowsToDelete: any[]) => {
-    const centersToDelete = new Set(
-      rowsToDelete.map((r) => String(r.l07 || r.center || "").trim().toLowerCase())
-    );
-    updateAppData((prev) => {
-      const prevOverrides = { ...(prev.Timesheet_CenterOverrides || {}) };
-      centersToDelete.forEach((cen) => {
-        delete prevOverrides[cen.toUpperCase()];
-      });
-      return {
-        ...prev,
-        Timesheet_CenterOverrides: prevOverrides,
-        Timesheet_Roster: (prev.Timesheet_Roster || []).filter((r: any) => {
-          const center = String(r.l07 || r.center || "").trim().toLowerCase();
-          return !centersToDelete.has(center);
-        }),
-      };
-    }, true, true, ["Timesheet_Roster"]);
-    toast.success(`Đã xóa dữ liệu của ${rowsToDelete.length} cơ sở`);
-  }, [updateAppData]);
+  const handleRosterAddRow = useCallback((_idx?: number, row?: any) => {
+    if (!row) return;
+    addRosterRow(row);
+    toast.success("Đã thêm dòng mới cùng nhân viên, ngày và cơ sở. Nhập Type và giờ để tính lương.");
+  }, [addRosterRow]);
+
+  // Summary rows are totals of shifts, so a new one is a new shift in Raw Data.
+  const addSummaryShift = useCallback((shifts: any[]) => {
+    if (shifts.length === 0) {
+      toast.error("Không tìm thấy ca làm việc của dòng này trong kỳ đang xem. Hãy tính lại Timesheet rồi thử lại.");
+      return;
+    }
+    addRosterRow(shifts[shifts.length - 1]);
+    setActiveTab("roster_raw");
+    toast.success("Bảng này là bảng tổng hợp nên ca mới được thêm ở Raw Data. Nhập Type và giờ, bảng tổng hợp sẽ tự cập nhật.");
+  }, [addRosterRow, setActiveTab]);
+  const handleEmployeeAddRow = useCallback(
+    (_idx?: number, row?: any) => row && addSummaryShift(timesheetEmployeeSourceRows(processedRosterData, row)),
+    [addSummaryShift, processedRosterData],
+  );
+  const handleCenterAddRow = useCallback(
+    (_idx?: number, row?: any) => row && addSummaryShift(timesheetCenterSourceRows(processedRosterData, row)),
+    [addSummaryShift, processedRosterData],
+  );
 
   return (
     <>
@@ -2444,6 +2481,7 @@ export function TimesheetHub() {
                           employeeTotalHours={employeeTotalHours}
                           onCellChange={handleRosterCellChange}
                           onDeleteRows={handleRosterDeleteRows}
+                          onAddRow={handleRosterAddRow}
                           showSidebar={showSidebar}
                           onToggleSidebar={handleToggleSidebar}
                         />
@@ -2455,6 +2493,7 @@ export function TimesheetHub() {
                           calculatedRosterData={calculatedRosterData}
                           onCellChange={handleEmployeeCellChange}
                           onDeleteRows={handleEmployeeDeleteRows}
+                          onAddRow={handleEmployeeAddRow}
                           showSidebar={showSidebar}
                           onToggleSidebar={handleToggleSidebar}
                         />
@@ -2466,6 +2505,7 @@ export function TimesheetHub() {
                           mktLocalNorthData={mktLocalNorthData}
                           onCellChange={handleCenterCellChange}
                           onDeleteRows={handleCenterDeleteRows}
+                          onAddRow={handleCenterAddRow}
                           showSidebar={showSidebar}
                           onToggleSidebar={handleToggleSidebar}
                         />

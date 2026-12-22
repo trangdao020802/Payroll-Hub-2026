@@ -100,11 +100,13 @@ export function buildCenterTable(data: any[], mktLocalNorthData: any[]) {
     group: MKT_LOCAL_NORTH_GROUP,
     type: "currency" as const,
     width: 140,
+    // Comes from the MKT Local North table, where it can be edited.
+    readOnly: true,
   }));
 
   const staticColumns = CENTER_COLUMNS.filter(
     (column) => !MKT_LOCAL_DUPLICATE_KEYS.has(column.key),
-  );
+  ).map((column) => column.key === "totalSalary" ? { ...column, readOnly: true } : column);
   const totalIndex = staticColumns.findIndex(
     (column) => column.key === "totalSalary",
   );

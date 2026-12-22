@@ -37,6 +37,7 @@ import {
 import { useAppData } from "../../lib/contexts/AppDataContext";
 import {
   buildPivotFromAppData,
+  editPivotProvince,
   getPivotDataMonths,
   getPivotRowTotal,
   getPivotSourceLabels,
@@ -45,6 +46,7 @@ import {
   MKT_ROSTER_CODES,
   normalizePivotMonth,
   omitPivotMonths,
+  pivotRowProvince,
   readPivotMktTypeCache,
   refreshPivotRosterCache,
   replacePivotRosterMonths,
@@ -60,7 +62,7 @@ import { readMasterMktRosterSheet } from "../../lib/utils/master-mkt-roster";
 import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
 import { parseMoneyToNumber as parseExcelMoney } from "../../lib/utils/data-utils";
 import { toast } from "sonner";
-import { PROVINCE_COLUMN, provinceForRow } from "../../lib/utils/province";
+import { PROVINCE_COLUMN, PROVINCE_NAMES } from "../../lib/utils/province";
 import { parseMonthFromFileName } from "../../lib/utils/payroll-period";
 import {
   Select,
@@ -584,6 +586,16 @@ export function PivotSheet() {
   const handleSaveEdit = () => {
     if (!editingCell) return;
     const { bu, l07, month, field } = editingCell;
+
+    if (field === "province") {
+      setEditingCell(null);
+      setEditValue("");
+      const typed = editPivotProvince(appData.PivotProvinceOverrides, { bu, l07, month }, editValue);
+      if (pivotRowProvince({ bu, l07, month }, typed) === pivotRowProvince({ bu, l07, month }, appData.PivotProvinceOverrides)) return;
+      updateAppData((prev) => ({ ...prev, PivotProvinceOverrides: editPivotProvince(prev.PivotProvinceOverrides, { bu, l07, month }, editValue) }));
+      toast.success("Đã cập nhật Tỉnh trong Pivot Master");
+      return;
+    }
 
     setGroupedData(prev => {
       const nextData = JSON.parse(JSON.stringify(prev));
@@ -1163,7 +1175,7 @@ export function PivotSheet() {
           rowData.push(rowId++);
           rowData.push(bu);
           rowData.push(displayL07);
-          rowData.push(provinceForRow({ L07: l07, Business: bu }));
+          rowData.push(pivotRowProvince({ bu, l07, month }, appData.PivotProvinceOverrides));
           rowData.push(month);
           rowData.push(...rowVals);
           rowData.push(rowTotal);
@@ -1268,7 +1280,7 @@ export function PivotSheet() {
             month,
             bu,
             l07,
-            province: provinceForRow({ L07: l07, Business: bu }),
+            province: pivotRowProvince({ bu, l07, month }, appData.PivotProvinceOverrides),
             values,
             rowTotal,
             sourceLabels: getPivotSourceLabels(bucket),
@@ -1277,7 +1289,7 @@ export function PivotSheet() {
       });
     });
     return { allFlatRows, totalCenters: allFlatRows.length, hasTypeAmounts, grandTotals, superGrandTotal };
-  }, [safeGroupedData, safeTypeColumns, selectedMonthFilter, buFilterMode]);
+  }, [safeGroupedData, safeTypeColumns, selectedMonthFilter, buFilterMode, appData.PivotProvinceOverrides]);
 
   const showMktCodes = safeTypeColumns.some((type, index) => MKT_ROSTER_CODES.includes(type) && hasTypeAmounts[index]);
   const isTypeColHidden = useCallback((type: string, idx: number) => {
@@ -1579,10 +1591,32 @@ export function PivotSheet() {
           )}
           {!hiddenColumns.province && (
             <td
-              className="align-middle whitespace-normal break-words border-r border-b border-[var(--grid-line-color,rgba(0,0,0,0.035))] px-2.5 py-2 text-left text-xs font-medium text-card-foreground"
-              title={item.province ? `Tỉnh theo L07 ${item.l07}` : `Chưa có Tỉnh cho L07 ${item.l07}`}
+              onDoubleClick={() => handleStartEdit(item.bu, item.l07, item.month, "province", item.province)}
+              className="cursor-pointer align-middle whitespace-normal break-words border-r border-b border-[var(--grid-line-color,rgba(0,0,0,0.035))] px-2.5 py-2 text-left text-xs font-medium text-card-foreground transition-colors"
+              title={item.province ? "Nhấp đúp để sửa Tỉnh. Xóa trống để quay về Tỉnh theo L07." : `Chưa có Tỉnh cho L07 ${item.l07}. Nhấp đúp để nhập.`}
             >
-              <span>{item.province}</span>
+              {isEditingThisRow && editingCell.field === "province" ? (
+                <>
+                  <input
+                    autoFocus
+                    list="pivot-province-names"
+                    value={editValue}
+                    onChange={(e) => setEditValue(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleSaveEdit();
+                      if (e.key === "Escape") handleCancelEdit();
+                    }}
+                    onBlur={handleSaveEdit}
+                    aria-label={`Tỉnh của ${item.bu} ${item.l07}`}
+                    className="w-full rounded-md border border-primary/35 bg-card px-1.5 py-0.5 text-xs font-medium text-foreground outline-none ring-2 ring-primary/15"
+                  />
+                  <datalist id="pivot-province-names">
+                    {PROVINCE_NAMES.map((name) => <option key={name} value={name} />)}
+                  </datalist>
+                </>
+              ) : (
+                <span>{item.province}</span>
+              )}
             </td>
           )}
           {!hiddenColumns.month && (

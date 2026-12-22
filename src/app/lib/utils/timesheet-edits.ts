@@ -1,6 +1,6 @@
 import { getBusinessFromL07, getL07FromFileName, mapL07, resolveMktRosterCenter } from "./center-utils";
 import { getVal, parseMoneyToNumber } from "./data-utils";
-import { createStableTimesheetRowId } from "./timesheet-roster-utils";
+import { createStableTimesheetRowId, getTimesheetRosterBusinessKey } from "./timesheet-roster-utils";
 
 type Row = Record<string, unknown>;
 
@@ -78,7 +78,60 @@ export function applyTimesheetRosterCellEdit(row: Row, field: string, value: unk
   if (field === "business") next._businessOverride = value;
   if (aliases === FIELD_ALIASES[8]) next._durationOverride = value;
   if (aliases === FIELD_ALIASES[5] || aliases === FIELD_ALIASES[6]) delete next._durationOverride;
+  // A Type edited by hand is final: a blank one is not filled from Class.
+  if (aliases === FIELD_ALIASES[7]) next._typeEdited = true;
+  // A new row is a normal shift once its hours are known.
+  const filled = (key: string) => String(next[key] ?? "").trim() !== "";
+  if (next._isNew && (filled("duration") || (filled("gio_vao") && filled("gio_ra")))) delete next._isNew;
   return next;
+}
+
+/** A new shift for the same person, day and center as a Raw Data row, without type or hours. */
+export function createTimesheetRosterRow(source: Row, key: string): Row {
+  const row: Row = {
+    _isNew: true, _typeEdited: true, _uuid: key, _recordId: key, _sourceKey: key, _rowId: source._rowId, _sourceFile: source._sourceFile,
+    ma_nv: source.ma_nv, employeeId: source.ma_nv, full_name: source.full_name, fullName: source.full_name,
+    ngay: source.ngay, date: source.ngay,
+    center: source.center, l07: source.l07, _l07Override: source.l07, business: source.business,
+  };
+  if (source.chargeToCenterMkt) {
+    row.chargeToCenterMkt = source.chargeToCenterMkt;
+    row.charge_to_center_mkt = source.chargeToCenterMkt;
+    row._chargeToCenterMktOverride = source.chargeToCenterMkt;
+  }
+  for (const field of ["type", "taskType", "class", "classCode", "gio_vao", "from", "gio_ra", "to", "duration", "notes"]) row[field] = "";
+  return row;
+}
+
+/** The center a shift is paid at: a MKT Local shift counts at its Charge To Center. */
+function allocationCenter(row: Row): string {
+  const charge = String(row.chargeToCenterMkt ?? "").trim();
+  return row.isMktLocal && charge ? mapL07(charge) || charge : String(row.l07 ?? "");
+}
+
+const sameText = (left: unknown, right: unknown) => String(left ?? "").trim().toUpperCase() === String(right ?? "").trim().toUpperCase();
+
+/** Shifts behind one row of Total Paid Hours: one person at one center and BU. */
+export function timesheetEmployeeSourceRows(shifts: Row[], summary: Row): Row[] {
+  const employee = summary._overrideKey || summary.employeeId;
+  const own = shifts.filter(shift => sameText(shift.ma_nv, employee));
+  const atCenter = own.filter(shift => sameText(allocationCenter(shift), summary.center) && sameText(shift.business, summary.business));
+  // A center or BU typed in the summary can differ from the shifts of a person with a single row.
+  const groups = new Set(own.map(shift => `${allocationCenter(shift)}|${shift.business}`));
+  return atCenter.length || groups.size !== 1 ? atCenter : own;
+}
+
+/** Shifts behind one row of Roster Center. */
+export function timesheetCenterSourceRows(shifts: Row[], summary: Row): Row[] {
+  const center = summary._overrideKey || summary.l07 || summary.center;
+  return shifts.filter(shift => sameText(allocationCenter(shift), center));
+}
+
+/** Remove shifts from the imported roster, with any repeated import of the same shift. */
+export function removeTimesheetRosterRows<T extends Row>(roster: T[], shifts: Row[]): T[] {
+  const sourceKeys = new Set(shifts.map(getRosterSourceKey));
+  const repeated = new Set(roster.filter(row => sourceKeys.has(getRosterSourceKey(row))).map(getTimesheetRosterBusinessKey));
+  return roster.filter(row => !repeated.has(getTimesheetRosterBusinessKey(row)));
 }
 
 export function applyTimesheetPivotEdit(rows: Row[], sourceKeys: ReadonlySet<string>, field: string, value: unknown): Row[] {

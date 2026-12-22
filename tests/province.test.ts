@@ -282,8 +282,8 @@ test("a transfer to someone paid in two provinces is split by their Gross Pay", 
   const grossRows = [hienGross("Ham Nghi", 149833), hienGross("Ngo Si Lien", 945167)];
   const split = createTransactionProvinceSplitter(grossRows, provinceForRow, "02.2026");
   assert.deepEqual(split(hienTransfer(1095000)), [
-    { province: "HÀ NỘI", amount: 149833 },
-    { province: "BẮC NINH", amount: 945167 },
+    { province: "HÀ NỘI", amount: 149833, automatic: ["HÀ NỘI"] },
+    { province: "BẮC NINH", amount: 945167, automatic: ["BẮC NINH"] },
   ]);
   // After a deduction the shares follow the Gross Pay ratio and still add up to the transfer.
   const reduced = split(hienTransfer(1000000));
@@ -302,8 +302,8 @@ test("a transfer to someone paid in two provinces is split by their Gross Pay", 
 test("split display rows carry their province share and point back to the transfer", () => {
   const transfer = { ...hienTransfer(1095000), [PROVINCE_COLUMN]: "HÀ NỘI / BẮC NINH" };
   const rows = splitTransactionRowByProvince(transfer, [
-    { province: "HÀ NỘI", amount: 149833 },
-    { province: "BẮC NINH", amount: 945167 },
+    { province: "HÀ NỘI", amount: 149833, automatic: ["HÀ NỘI"] },
+    { province: "BẮC NINH", amount: 945167, automatic: ["BẮC NINH"] },
   ], "t-hien#0");
   assert.deepEqual(rows.map(row => [row[PROVINCE_COLUMN], row[TRANSACTION_AMOUNT_COLUMN], row._provinceSplitOf]), [
     ["HÀ NỘI", 149833, "t-hien#0"],

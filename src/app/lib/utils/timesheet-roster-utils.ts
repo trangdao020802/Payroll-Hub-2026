@@ -149,7 +149,8 @@ export function getTimesheetRosterBusinessKey(row: RosterRow): string {
   ].join("|");
   const populatedCoreFields = [center, employee, date, from, to, type, classCode]
     .filter(Boolean).length;
-  const key = populatedCoreFields >= 3 ? core : `${core}|${stableSerialize(row)}`;
+  // Rows being filled in by hand look alike at first, but are not repeated imports.
+  const key = populatedCoreFields >= 3 && !row._isNew ? core : `${core}|${stableSerialize(row)}`;
   businessKeyCache.set(row, key);
   return key;
 }

@@ -10,6 +10,8 @@ export interface CenterInfo {
 export interface TableData {
   headers: string[];
   data: any[];
+  /** Deductions only, derived for display: new rows that are not complete yet. Never saved here. */
+  draftRows?: any[];
 }
 
 export interface AEConfig {
@@ -69,6 +71,8 @@ export interface AppData {
   Master_Roster: any[];
   /** Pivot-only month deletions survive rebuilds from the unchanged Master sources. */
   PivotMasterClearedMonths?: string[];
+  /** Provinces typed in Pivot Master, by "MM.YYYY|BU|L07". */
+  PivotProvinceOverrides?: Record<string, string>;
   Q_Cache: any[];
   Q_BonusData?: any[];
   Q_BonusSheetName?: string;
